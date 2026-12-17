@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix PIO Analyser",
+  "description": "Product-in-Orders (PIO) retail sales analytics platform for multi-region CSV and Excel datasets across stores, products, baskets, timing, and data quality.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

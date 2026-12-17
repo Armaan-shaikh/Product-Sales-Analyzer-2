@@ -1,0 +1,503 @@
+import { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  ArrowRight,
+  BarChart3,
+  Box,
+  CalendarClock,
+  CalendarRange,
+  CheckCircle2,
+  CloudUpload,
+  Compass,
+  FileSpreadsheet,
+  PieChart,
+  Scale,
+  ShieldCheck,
+  ShoppingCart,
+  Store,
+  Target,
+  Trash2,
+  TrendingUp,
+  Loader2,
+  Database,
+} from 'lucide-react';
+import type {
+  IngestJob,
+  ModuleId,
+  WorkspaceOverview,
+} from '../types/pio.ts';
+import { formatBytes, formatCurrency, formatNumber } from '../lib/format.ts';
+import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+
+export interface UploadTransfer {
+  id: string;
+  fileName: string;
+  totalBytes: number;
+  uploadedBytes: number;
+  chunkIndex: number;
+  totalChunks: number;
+}
+
+interface ImportModuleProps {
+  overview: WorkspaceOverview | null;
+  activeJobs: IngestJob[];
+  uploadTransfers: UploadTransfer[];
+  region: string;
+  store: string;
+  startDate: string;
+  endDate: string;
+  currencySymbol: string;
+  onUploadFiles: (files: FileList | File[]) => void;
+  onLoadSample: () => void;
+  onRemoveFile: (fileId: string) => void;
+  onNavigate: (moduleId: ModuleId) => void;
+  isLoadingSample: boolean;
+  uploadError: string | null;
+}
+
+const MODULE_LAUNCHERS: Array<{
+  id: ModuleId;
+  title: string;
+  description: string;
+  icon: typeof Box;
+  fullWidth?: boolean;
+}> = [
+  {
+    id: 'product-info',
+    title: 'Product Info',
+    description: 'Browse items by category or brand and check sales, best store, and slowest store.',
+    icon: Box,
+  },
+  {
+    id: 'product-sales',
+    title: 'Product Sales',
+    description: 'Rank items by sales value, quantity sold, or no. of bills with daily trends.',
+    icon: BarChart3,
+  },
+  {
+    id: 'product-contribution',
+    title: 'Product Contribution',
+    description: 'See how much each item and category adds to total sales, quantity, and bills.',
+    icon: PieChart,
+  },
+  {
+    id: 'product-concentration',
+    title: 'Product Concentration',
+    description: 'Click the 50%, 80%, and 90% sales groups to see which top items drive most sales.',
+    icon: Target,
+  },
+  {
+    id: 'product-comparison',
+    title: 'Product Assessment Comparison',
+    description: 'Compare items side-by-side or check how one item sells across every store in a region.',
+    icon: Scale,
+  },
+  {
+    id: 'top-of-store',
+    title: 'Top of Each Store',
+    description: 'Pick any store, region, or category to see its top bestsellers and slowest items.',
+    icon: Store,
+  },
+  {
+    id: 'bundles-basket',
+    title: 'Bundles & Basket Analysis',
+    description: 'See which items customers commonly buy together on the same bill and how combos sell.',
+    icon: ShoppingCart,
+  },
+  {
+    id: 'timing-analysis',
+    title: 'Timing Analysis',
+    description: 'Find out which dates, days of the week, and hours bring in the most sales.',
+    icon: CalendarClock,
+  },
+  {
+    id: 'data-checks',
+    title: 'Product Data Checks',
+    description: 'Click any check box to view missing codes, bad barcodes, price errors, or conflicting item info.',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'prediction',
+    title: 'Sales Prediction',
+    description: 'Forecast item sales for any number of upcoming days (7d to 90d or custom) with plain English notes.',
+    icon: TrendingUp,
+  },
+  {
+    id: 'recommendation',
+    title: 'Stock Recommendation',
+    description: 'Pick a store to see what to buy more or drop, or pick an item to see where to send more stock.',
+    icon: Compass,
+  },
+  {
+    id: 'cover-days',
+    title: 'Cover Days Requirement',
+    description: 'Find how much stock quantity each store needs for 30 days (or any custom number of days).',
+    icon: CalendarRange,
+  },
+  {
+    id: 'stock-transfer',
+    title: 'Opening & Closing Stock & Internal Transfers',
+    description: 'Upload a single-day stock sheet, pick its date, flag low-stock stores in red, and plan store-to-store transfers.',
+    icon: ArrowLeftRight,
+    fullWidth: true,
+  },
+];
+
+export function ImportModule({
+  overview,
+  activeJobs,
+  uploadTransfers,
+  region,
+  store,
+  startDate,
+  endDate,
+  currencySymbol,
+  onUploadFiles,
+  onLoadSample,
+  onRemoveFile,
+  onNavigate,
+  isLoadingSample,
+  uploadError,
+}: ImportModuleProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onUploadFiles(e.dataTransfer.files);
+    }
+  };
+
+  const runningJobs = activeJobs.filter(
+    (j) => j.status === 'queued' || j.status === 'validating' || j.status === 'parsing' || j.status === 'aggregating',
+  );
+  const failedJobs = activeJobs.filter((j) => j.status === 'failed').slice(0, 3);
+  const loadedFiles = overview?.files || [];
+
+  return (
+    <div className="space-y-8">
+      {/* Wireframe Hero: Drag & Drop Upload Zone */}
+      <section>
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
+          className={`relative rounded-2xl border-2 border-dashed px-8 py-11 text-center transition-colors cursor-pointer ${
+            isDragging
+              ? 'border-[#1C1C1A] bg-[#EFECE5]'
+              : 'border-[#B9B4A7] bg-white hover:border-[#1C1C1A] hover:bg-[#FAF9F5]'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.xlsx"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onUploadFiles(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
+          <CloudUpload className="w-11 h-11 mx-auto mb-3 text-[#1C1C1A]" strokeWidth={1.5} />
+          <h2 className="text-2xl font-semibold tracking-tight text-[#1C1C1A]">
+            Drag &amp; Drop the Data
+          </h2>
+          <p className="text-sm text-[#5E5C56] mt-1.5">
+            or click to browse regional PIO files (.csv, .xlsx — handles 50 MB+ files up to 300 MB via chunked upload &amp; async backend jobs)
+          </p>
+
+          <div
+            className="mt-5 flex flex-wrap items-center justify-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-[#1C1C1A] text-[#F6F5F0] hover:bg-[#33322E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Browse CSV / Excel Files
+            </button>
+            <button
+              type="button"
+              onClick={onLoadSample}
+              disabled={isLoadingSample}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-[#F6F5F0] border border-[#C6C1B5] text-[#1C1C1A] hover:bg-[#EFECE5] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Database className="w-4 h-4" />
+              {isLoadingSample ? 'Generating Sample Dataset...' : 'Load 4-Region Sample PIO Data'}
+            </button>
+          </div>
+        </div>
+
+        {uploadError && (
+          <div className="mt-3 p-3.5 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] text-sm text-[#991B1B] flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{uploadError}</span>
+          </div>
+        )}
+
+        {/* Active Chunked Upload Transfers & Async Background Jobs */}
+        {(uploadTransfers.length > 0 || runningJobs.length > 0 || failedJobs.length > 0) && (
+          <div className="mt-4 space-y-2.5">
+            {uploadTransfers.map((tr) => {
+              const pct =
+                tr.totalBytes > 0 ? Math.min(100, Math.round((tr.uploadedBytes / tr.totalBytes) * 100)) : 0;
+              return (
+                <div
+                  key={tr.id}
+                  className="bg-white border border-[#DDD9CE] rounded-xl px-4 py-3.5"
+                >
+                  <div className="flex items-center justify-between gap-4 mb-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#1C1C1A] shrink-0" />
+                      <span className="text-sm font-medium text-[#1C1C1A] truncate">
+                        {tr.fileName}
+                      </span>
+                      <span className="text-xs text-[#5E5C56] font-mono shrink-0">
+                        {formatBytes(tr.uploadedBytes)} / {formatBytes(tr.totalBytes)}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono tabular-nums text-[#1C1C1A] shrink-0">
+                      Chunk {tr.chunkIndex}/{tr.totalChunks} · {pct}%
+                    </div>
+                  </div>
+                  <div className="w-full h-1.5 bg-[#EFECE5] rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#0F766E] transition-all duration-200"
+                      style={{ width: `${Math.max(3, pct)}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-[#5E5C56] mt-1.5">
+                    Uploading large file in 4 MB chunks before background indexing...
+                  </p>
+                </div>
+              );
+            })}
+
+            {runningJobs.map((job) => (
+              <div
+                key={job.jobId}
+                className="bg-white border border-[#DDD9CE] rounded-xl px-4 py-3.5"
+              >
+                <div className="flex items-center justify-between gap-4 mb-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#0F766E] shrink-0" />
+                    <span className="text-sm font-medium text-[#1C1C1A] truncate">
+                      {job.fileName}
+                    </span>
+                    <span className="text-xs text-[#5E5C56] font-mono shrink-0">
+                      {formatBytes(job.fileSizeBytes)}
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono tabular-nums text-[#1C1C1A] shrink-0">
+                    {job.rowsProcessed > 0 ? `${formatNumber(job.rowsProcessed)} rows · ` : ''}
+                    {job.progressPct}%
+                  </div>
+                </div>
+                <div className="w-full h-1.5 bg-[#EFECE5] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#1C1C1A] transition-all duration-300"
+                    style={{ width: `${Math.max(4, job.progressPct)}%` }}
+                  />
+                </div>
+                <p className="text-xs text-[#5E5C56] mt-1.5">{job.message}</p>
+              </div>
+            ))}
+
+            {failedJobs.map((job) => (
+              <div
+                key={job.jobId}
+                className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3 text-sm text-[#991B1B] flex items-start gap-2.5"
+              >
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                <div>
+                  <span className="font-medium">{job.fileName}:</span> {job.error || job.message}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Loaded Regional Files & Schema Check Table (only shown when files exist) */}
+      {loadedFiles.length > 0 && (
+        <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#DDD9CE] flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-semibold text-[#1C1C1A]">
+                Combined Regional Datasets
+              </h3>
+              <p className="text-xs text-[#5E5C56] mt-0.5">
+                {loadedFiles.length} file{loadedFiles.length === 1 ? '' : 's'} loaded ·{' '}
+                {formatNumber(overview?.totals.rows || 0)} order lines ·{' '}
+                {formatNumber(overview?.totals.stores || 0)} stores ·{' '}
+                {formatNumber(overview?.totals.products || 0)} products ·{' '}
+                {formatCurrency(overview?.totals.revenue || 0, currencySymbol)} gross sales
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {overview?.dateRange && (
+                <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
+                  Period: {overview.dateRange.min} to {overview.dateRange.max}
+                </div>
+              )}
+              <ExportXlsxButton
+                list="loaded-datasets"
+                region={region}
+                store={store}
+                startDate={startDate}
+                endDate={endDate}
+                label="Download List"
+              />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
+                  <th className="py-2.5 px-4">File</th>
+                  <th className="py-2.5 px-4">Regions</th>
+                  <th className="py-2.5 px-4 text-right">Rows</th>
+                  <th className="py-2.5 px-4 text-right">Stores</th>
+                  <th className="py-2.5 px-4 text-right">Products</th>
+                  <th className="py-2.5 px-4 text-right">Gross Sales</th>
+                  <th className="py-2.5 px-4">Validation &amp; Duplicate Check</th>
+                  <th className="py-2.5 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFECE5] text-sm">
+                {loadedFiles.map((f) => (
+                  <tr key={f.fileId} className="hover:bg-[#FAF9F5]">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2.5">
+                        <FileSpreadsheet className="w-4 h-4 text-[#5E5C56] shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-medium text-[#1C1C1A] truncate max-w-[240px]">
+                            {f.fileName}
+                          </div>
+                          <div className="text-xs text-[#5E5C56] font-mono">
+                            {formatBytes(f.fileSizeBytes)} · {f.schemaValidation.matchedColumns.length} cols mapped
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#1C1C1A]">
+                      {f.regions.join(', ')}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
+                      {formatNumber(f.rowCount)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
+                      {formatNumber(f.storeCount)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
+                      {formatNumber(f.productCount)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
+                      {formatCurrency(f.totalRevenue, currencySymbol)}
+                    </td>
+                    <td className="py-3 px-4 text-xs">
+                      <div className="space-y-1">
+                        {f.isDuplicate ? (
+                          <div className="inline-flex items-center gap-1.5 text-[#B45309] font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Duplicate flagged: {f.duplicateReason}</span>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5 text-[#0F766E]">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Unique upload</span>
+                          </div>
+                        )}
+                        <div className="text-[#5E5C56]">
+                          {f.schemaValidation.matchesBaseline
+                            ? 'Columns match regional baseline'
+                            : `Schema diff: ${f.schemaValidation.baselineMismatchDetails[0] || 'columns differ'}`}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFile(f.fileId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md text-[#5E5C56] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                        title="Remove file from workspace"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Wireframe 3x3 + 1 Full-Width Module Launcher Grid */}
+      <section>
+        <div className="flex items-baseline justify-between mb-4">
+          <h3 className="text-sm font-semibold text-[#1C1C1A]">
+            Analysis Modules
+          </h3>
+          <span className="text-xs text-[#5E5C56]">
+            Select any module to run analysis across your active region or store filter
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {MODULE_LAUNCHERS.map((mod) => {
+            const Icon = mod.icon;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => onNavigate(mod.id)}
+                className={`group text-left bg-white border border-[#C6C1B5] hover:border-[#1C1C1A] hover:bg-[#FAF9F5] rounded-2xl px-5 py-4 transition-all duration-150 flex items-center justify-between gap-4 cursor-pointer ${
+                  mod.fullWidth ? 'md:col-span-2 xl:col-span-3' : ''
+                }`}
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#F6F5F0] border border-[#DDD9CE] group-hover:bg-[#1C1C1A] group-hover:text-white group-hover:border-[#1C1C1A] flex items-center justify-center shrink-0 transition-colors mt-0.5">
+                    <Icon className="w-5 h-5" strokeWidth={1.7} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-semibold text-[#1C1C1A] leading-snug">
+                      {mod.title}
+                    </div>
+                    <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed line-clamp-2">
+                      {mod.description}
+                    </p>
+                  </div>
+                </div>
+                <div className="w-8 h-8 rounded-full border border-[#C6C1B5] group-hover:border-[#1C1C1A] group-hover:bg-[#1C1C1A] group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                  <ArrowRight className="w-4 h-4" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

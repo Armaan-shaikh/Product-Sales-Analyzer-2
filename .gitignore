@@ -1,0 +1,7 @@
+/build/
+/coverage/
+.DS_Store
+/*.log
+/.env*
+!.env.example
+node_modules/.pio-deps-ok
