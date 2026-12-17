@@ -1,5 +1,9 @@
 /build/
 /coverage/
+/dist/
+/node_modules/
+/runtime/node.exe
+/runtime/node_modules/
 .DS_Store
 /*.log
 /.env*

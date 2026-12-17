@@ -11,19 +11,26 @@ if not exist "%APP_DIR%\package.json" goto :missing_app
 
 if not exist "%RUNTIME_DIR%\node.exe" goto :check_global_node
 if not exist "%RUNTIME_DIR%\npm.cmd" goto :check_global_node
+if not exist "%RUNTIME_DIR%\node_modules\npm\bin\npm-cli.js" goto :check_global_node
+if not exist "%RUNTIME_DIR%\node_modules\npm\bin\npm-prefix.js" goto :check_global_node
 "%RUNTIME_DIR%\node.exe" -e "const [maj,min]=process.versions.node.split('.').map(Number); process.exit((maj>22 || (maj===22 && min>=18))?0:1)" >nul 2>&1
 if not errorlevel 1 goto :use_bundled_node
 
 :check_global_node
-where node >nul 2>&1
-if errorlevel 1 goto :download_node
-where npm.cmd >nul 2>&1
-if errorlevel 1 goto :download_node
-node -e "const [maj,min]=process.versions.node.split('.').map(Number); process.exit((maj>22 || (maj===22 && min>=18))?0:1)" >nul 2>&1
+set "NODE_EXE="
+set "NPM_CMD="
+for /f "delims=" %%I in ('where node.exe 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%~fI"
+if not defined NODE_EXE for /f "delims=" %%I in ('where node 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%~fI"
+if not defined NODE_EXE goto :download_node
+
+for /f "delims=" %%I in ('where npm.cmd 2^>nul') do if not defined NPM_CMD set "NPM_CMD=%%~fI"
+if not defined NPM_CMD goto :download_node
+
+"%NODE_EXE%" -e "const [maj,min]=process.versions.node.split('.').map(Number); process.exit((maj>22 || (maj===22 && min>=18))?0:1)" >nul 2>&1
 if errorlevel 1 goto :download_node
 
-set "NODE_EXE=node"
-set "NPM_CMD=npm.cmd"
+call "%NPM_CMD%" --version >nul 2>&1
+if errorlevel 1 goto :download_node
 goto :check_deps
 
 :use_bundled_node
@@ -37,13 +44,17 @@ echo Bundled runtime and compatible Node.js (v22.18+ / v24) not found. Downloadi
 if not exist "%RUNTIME_DIR%" mkdir "%RUNTIME_DIR%"
 set "NODE_ARCH=win-x64"
 if /I "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "NODE_ARCH=win-arm64"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $arch=$env:NODE_ARCH; $idx=Invoke-RestMethod 'https://nodejs.org/dist/index.json'; $ver=($idx | Where-Object { $_.version -like 'v24.*' } | Select-Object -First 1).version; if(-not $ver){ throw 'Could not resolve Node v24 release' }; $url='https://nodejs.org/dist/'+$ver+'/node-'+$ver+'-'+$arch+'.zip'; $zip=Join-Path $env:TEMP 'node-portable.zip'; Invoke-WebRequest -Uri $url -OutFile $zip; Expand-Archive -Path $zip -DestinationPath $env:TEMP -Force; $dir=Get-ChildItem $env:TEMP -Directory -Filter ('node-'+$ver+'-'+$arch) | Select-Object -First 1; Copy-Item (Join-Path $dir.FullName '*') $env:RUNTIME_DIR -Recurse -Force; Remove-Item $zip -Force; Remove-Item $dir.FullName -Recurse -Force"
+if /I "%PROCESSOR_ARCHITEW6432%"=="ARM64" set "NODE_ARCH=win-arm64"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $arch=$env:NODE_ARCH; $idx=Invoke-RestMethod 'https://nodejs.org/dist/index.json'; $ver=($idx | Where-Object { $_.version -like 'v24.*' } | Select-Object -First 1).version; if(-not $ver){ throw 'Could not resolve Node v24 release' }; $url='https://nodejs.org/dist/'+$ver+'/node-'+$ver+'-'+$arch+'.zip'; $zip=Join-Path $env:TEMP 'node-portable.zip'; if(Test-Path $zip){ Remove-Item $zip -Force }; Invoke-WebRequest -Uri $url -OutFile $zip; Expand-Archive -Path $zip -DestinationPath $env:TEMP -Force; $dir=Get-ChildItem $env:TEMP -Directory -Filter ('node-'+$ver+'-'+$arch) | Select-Object -First 1; if(-not $dir){ throw 'Extracted Node.js directory not found' }; Copy-Item (Join-Path $dir.FullName '*') $env:RUNTIME_DIR -Recurse -Force; Remove-Item $zip -Force; Remove-Item $dir.FullName -Recurse -Force"
 if not exist "%RUNTIME_DIR%\node.exe" goto :node_failed
 if not exist "%RUNTIME_DIR%\npm.cmd" goto :node_failed
+if not exist "%RUNTIME_DIR%\node_modules\npm\bin\npm-cli.js" goto :node_failed
 goto :use_bundled_node
 
 :check_deps
-cd /d "%APP_DIR%"
+pushd "%APP_DIR%" >nul 2>&1
+if errorlevel 1 cd /d "%APP_DIR%"
+set "NODE_ENV="
 echo Checking app dependencies...
 "%NODE_EXE%" scripts\verify-deps.mjs
 if not errorlevel 1 goto :check_dist
