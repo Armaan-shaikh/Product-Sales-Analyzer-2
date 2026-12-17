@@ -6,7 +6,6 @@ export type ModuleId =
   | 'product-concentration'
   | 'product-comparison'
   | 'top-of-store'
-  | 'bundles-basket'
   | 'timing-analysis'
   | 'data-checks'
   | 'prediction'
@@ -867,37 +866,6 @@ export interface StockTransferResponse {
   totalDeadStockCount: number;
 }
 
-export interface BasketAnalysisResponse {
-  totalOrdersAnalyzed: number;
-  multiItemOrders: number;
-  avgItemsPerOrder: number;
-  avgBasketValue: number;
-  pairs: Array<{
-    productAId: string;
-    productAName: string;
-    productACategory: string;
-    productBId: string;
-    productBName: string;
-    productBCategory: string;
-    coOccurrences: number;
-    supportPct: number;
-    confidenceAtoBPct: number;
-    confidenceBtoAPct: number;
-    lift: number;
-    combinedRevenue: number;
-  }>;
-  bundles: Array<{
-    bundleName: string;
-    orders: number;
-    lines: number;
-    quantity: number;
-    revenue: number;
-    discount: number;
-    shareOfTotalRevenuePct: number;
-    topComponents: Array<{ name: string; count: number; revenue: number }>;
-  }>;
-}
-
 export interface TimingAnalysisResponse {
   dateRange: { min: string; max: string } | null;
   peakDate: { date: string; revenue: number; orders: number } | null;
@@ -1012,8 +980,6 @@ export type ExportListId =
   | 'comparison-locations'
   | 'top-of-store-top'
   | 'top-of-store-bottom'
-  | 'basket-bundles'
-  | 'basket-pairs'
   | 'timing-by-date'
   | 'timing-by-weekday'
   | 'timing-by-hour'

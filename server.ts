@@ -87,8 +87,6 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'comparison-locations',
   'top-of-store-top',
   'top-of-store-bottom',
-  'basket-bundles',
-  'basket-pairs',
   'timing-by-date',
   'timing-by-weekday',
   'timing-by-hour',
@@ -737,20 +735,6 @@ async function startServer() {
         coverDays: qNum(req.query.coverDays, 30, 1, 365),
         limit: qNum(req.query.limit, 300, 10, 1000),
       }),
-    );
-  });
-
-  app.get('/api/analytics/basket', (req, res) => {
-    res.json(
-      analyticsStore.getBasketAnalysis(
-        {
-          region: qStr(req.query.region),
-          store: qStr(req.query.store),
-          startDate: qDate(req.query.startDate),
-          endDate: qDate(req.query.endDate),
-        },
-        qNum(req.query.minCoOccurrences, 2, 1, 500),
-      ),
     );
   });
 

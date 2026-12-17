@@ -14,7 +14,6 @@ import {
   PieChart,
   Scale,
   ShieldCheck,
-  ShoppingCart,
   Store,
   Target,
   Trash2,
@@ -98,12 +97,6 @@ const MODULE_LAUNCHERS: Array<{
     title: 'Top of Each Store',
     description: 'Pick any store, region, or category to see its top bestsellers and slowest items.',
     icon: Store,
-  },
-  {
-    id: 'bundles-basket',
-    title: 'Bundles & Basket Analysis',
-    description: 'See which items customers commonly buy together on the same bill and how combos sell.',
-    icon: ShoppingCart,
   },
   {
     id: 'timing-analysis',

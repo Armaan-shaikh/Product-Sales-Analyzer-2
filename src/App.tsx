@@ -14,7 +14,6 @@ import {
   Scale,
   Settings,
   ShieldCheck,
-  ShoppingCart,
   Store,
   Target,
   TrendingUp,
@@ -44,7 +43,6 @@ import {
   TopOfStoreModule,
 } from './components/ComparisonTopStoreModules.tsx';
 import {
-  BasketBundlesModule,
   DataChecksModule,
   TimingAnalysisModule,
 } from './components/PriceBasketTimingChecksModules.tsx';
@@ -64,7 +62,6 @@ const SIDEBAR_MODULES: Array<{
   { id: 'product-concentration', label: 'Product Concentration', icon: Target },
   { id: 'product-comparison', label: 'Product Assessment Comparison', icon: Scale },
   { id: 'top-of-store', label: 'Top of Each Store', icon: Store },
-  { id: 'bundles-basket', label: 'Bundles & Basket', icon: ShoppingCart },
   { id: 'timing-analysis', label: 'Timing Analysis', icon: CalendarClock },
   { id: 'data-checks', label: 'Product Data Checks', icon: ShieldCheck },
   { id: 'prediction', label: 'Prediction', icon: TrendingUp },
@@ -81,7 +78,6 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'product-concentration': 'Product Concentration',
   'product-comparison': 'Product Assessment Comparison',
   'top-of-store': 'Top of Each Store',
-  'bundles-basket': 'Bundles & Basket Analysis',
   'timing-analysis': 'Timing Analysis',
   'data-checks': 'Product Data Checks',
   prediction: 'Sales Prediction',
@@ -808,16 +804,6 @@ export default function App() {
                 setStore(nextStore);
               }}
               onSelectProduct={handleInspectProduct}
-            />
-          )}
-
-          {activeModule === 'bundles-basket' && hasData && (
-            <BasketBundlesModule
-              region={region}
-              store={store}
-              startDate={startDate}
-              endDate={endDate}
-              currencySymbol={settings.currencySymbol}
             />
           )}
 

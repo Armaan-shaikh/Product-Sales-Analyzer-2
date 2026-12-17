@@ -313,11 +313,6 @@ export function InfoModal({ open, onClose }: InfoModalProps) {
                 rate %.
               </li>
               <li>
-                <strong className="text-[#1C1C1A]">Order-Grouped Baskets:</strong> Co-purchase pairs
-                group all order lines by Order ID before counting combinations, alongside separate
-                reporting for explicit Bundle Name fields (such as Gift Hamper).
-              </li>
-              <li>
                 <strong className="text-[#1C1C1A]">Single-Month Timing Scope:</strong> Date,
                 weekday, and hourly views expose intra-month operational peaks and do not project
                 multi-month seasonality.

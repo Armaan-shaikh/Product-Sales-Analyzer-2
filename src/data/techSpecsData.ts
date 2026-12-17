@@ -342,14 +342,6 @@ export const API_ENDPOINTS: ApiEndpointItem[] = [
   },
   {
     method: 'GET',
-    path: '/api/analytics/basket',
-    group: 'Analytics Modules',
-    purpose: 'Performs order-grouped market basket mining (Support, Confidence, Lift) and explicit Bundle Name component reporting.',
-    params: 'Query: region, store, minCoOccurrences (1–500)',
-    costPerUse: '$0.00 (Local)',
-  },
-  {
-    method: 'GET',
     path: '/api/analytics/timing',
     group: 'Analytics Modules',
     purpose: 'Returns intra-month date trends, weekday averages, 24-hour distribution, 7×24 weekday-hour heatmap, and peak markers.',
@@ -721,45 +713,6 @@ export const MODULE_FORMULAS: ModuleFormulaGroup[] = [
   },
   {
     index: '08',
-    module: 'Product Bundles & Basket Analysis',
-    endpoint: 'GET /api/analytics/basket',
-    sourceFile: 'server/store.ts (getBasketAnalysis)',
-    summary: 'Reconstructs multi-item bills from Order IDs to compute association rules (Support, Confidence, Lift) alongside explicit Gift Hamper / Bundle performance.',
-    formulas: [
-      {
-        name: 'Average Items per Order & Average Basket Value',
-        expression: 'AvgItemsPerOrder = (Σ distinctSKUsInOrder) / TotalOrdersAnalyzed\nAvgBasketValue = (Σ OrderRevenue) / TotalOrdersAnalyzed',
-        notes: 'Counts distinct Product IDs per order using compact Uint32Array index sets.',
-      },
-      {
-        name: 'Co-Purchase Pair Generation',
-        expression: 'For every order with n >= 2 distinct items: generate unordered pairs (A, B) where A < B\nItem loop capped at min(n, 35) per bill · Output filtered by Count(A ∩ B) >= minCoOccurrences (top 60)',
-        notes: '35-item cap prevents quadratic blowup on bulk wholesale invoices while keeping retail baskets exact.',
-      },
-      {
-        name: 'Support %',
-        expression: 'Support(A, B)% = (OrdersContaining(A ∩ B) / TotalOrdersAnalyzed) × 100',
-        notes: 'Share of all analyzed bills containing both Product A and Product B.',
-      },
-      {
-        name: 'Directional Confidence (A → B and B → A)',
-        expression: 'Confidence(A → B)% = (Count(A ∩ B) / Count(A)) × 100\nConfidence(B → A)% = (Count(A ∩ B) / Count(B)) × 100',
-        notes: 'Conditional probability of buying the companion item given the anchor item is in the basket.',
-      },
-      {
-        name: 'Association Lift Ratio',
-        expression: 'Lift(A, B) = Confidence(A → B) / P(B) = (Count(A ∩ B) × TotalOrders) / (Count(A) × Count(B))',
-        notes: 'Lift > 1.0 indicates positive co-purchase affinity; Lift = 1.0 indicates statistical independence.',
-      },
-      {
-        name: 'Explicit Bundle Share of Sales %',
-        expression: 'BundleRevenueShare% = (BundleRevenue / TotalOrderRevenue) × 100',
-        notes: 'Tracks ERP Bundle Name rows (e.g., Gift Hampers) and surfaces top 8 component SKUs by revenue.',
-      },
-    ],
-  },
-  {
-    index: '09',
     module: 'Timing Analysis (Intra-Month Patterns)',
     endpoint: 'GET /api/analytics/timing',
     sourceFile: 'server/store.ts (getTimingAnalysis)',
@@ -959,8 +912,6 @@ export const EXPORT_LIST_IDS: Array<{ id: string; module: string; description: s
   { id: 'comparison-locations', module: 'Comparison', description: 'Single-product benchmark across up to 40 regions or stores' },
   { id: 'top-of-store-top', module: 'Top of Store', description: 'Top-N (10–50) leaders for active store/region by chosen metric' },
   { id: 'top-of-store-bottom', module: 'Top of Store', description: 'Bottom-N (5–25) slowest active positive-moving SKUs' },
-  { id: 'basket-bundles', module: 'Basket & Bundles', description: 'Explicit bundle performance with top 8 component SKUs per bundle' },
-  { id: 'basket-pairs', module: 'Basket & Bundles', description: 'Frequently bought together pairs with Support, Confidence & Lift' },
   { id: 'timing-by-date', module: 'Timing Analysis', description: 'Daily gross sales, quantity, orders & AOV by calendar date' },
   { id: 'timing-by-weekday', module: 'Timing Analysis', description: 'Weekday totals & normalized average daily revenue (Mon–Sun)' },
   { id: 'timing-by-hour', module: 'Timing Analysis', description: '24-hour distribution of revenue, quantity & order volume' },
