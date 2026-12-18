@@ -1,4 +1,6 @@
-import { X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Cloud, Copy, Globe, Loader2, RefreshCw, Shield, Square, X } from 'lucide-react';
+import { apiJson } from '../lib/format.ts';
 import type { AnalysisSettings } from '../types/pio.ts';
 
 interface SettingsModalProps {
@@ -236,6 +238,319 @@ export function ResetModal({
 interface InfoModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+interface CloudflareTunnelStatus {
+  status: 'stopped' | 'downloading' | 'starting' | 'running' | 'error';
+  url: string | null;
+  error: string | null;
+  startedAt: string | null;
+  binaryReady: boolean;
+}
+
+interface ShareInfoResponse {
+  port: number;
+  hostUrl: string;
+  lanUrls: string[];
+  cloudflare: CloudflareTunnelStatus;
+}
+
+interface ShareModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+export function ShareModal({ open, onClose }: ShareModalProps) {
+  const [info, setInfo] = useState<ShareInfoResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [togglingTunnel, setTogglingTunnel] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const loadShareInfo = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiJson<ShareInfoResponse>('/api/share-info');
+      setInfo(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not fetch sharing status.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadShareInfo();
+  }, [open, loadShareInfo]);
+
+  const cfStatus = info?.cloudflare.status;
+  useEffect(() => {
+    if (!open || (cfStatus !== 'downloading' && cfStatus !== 'starting')) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadShareInfo();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, cfStatus, loadShareInfo]);
+
+  if (!open) return null;
+
+  const startCloudflare = async () => {
+    setTogglingTunnel(true);
+    setError(null);
+    try {
+      const data = await apiJson<ShareInfoResponse>('/api/share/cloudflare/start', {
+        method: 'POST',
+      });
+      setInfo(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start Cloudflare link.');
+    } finally {
+      setTogglingTunnel(false);
+    }
+  };
+
+  const stopCloudflare = async () => {
+    setTogglingTunnel(true);
+    setError(null);
+    try {
+      const data = await apiJson<ShareInfoResponse>('/api/share/cloudflare/stop', {
+        method: 'POST',
+      });
+      setInfo(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to stop Cloudflare link.');
+    } finally {
+      setTogglingTunnel(false);
+    }
+  };
+
+  const copyText = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      window.setTimeout(() => setCopiedUrl((prev) => (prev === url ? null : prev)), 2000);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const isStarting = cfStatus === 'downloading' || cfStatus === 'starting';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#1C1C1A]/40 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Share View-Only Access"
+    >
+      <div className="bg-white border border-[#DDD9CE] rounded-xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden shadow-lg">
+        <div className="px-6 py-4 border-b border-[#DDD9CE] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-[#0F766E]" />
+            <h2 className="text-base font-semibold text-[#1C1C1A]">
+              Share View-Only Access (Mobiles &amp; Other PCs)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[#5E5C56] hover:bg-[#EFECE5] cursor-pointer"
+            aria-label="Close share dialog"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-6 overflow-y-auto space-y-5 text-sm">
+          <div className="p-3.5 rounded-lg bg-[#F0FDFA] border border-[#0F766E]/25 flex items-start gap-2.5 text-xs text-[#134E4A]">
+            <Shield className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">View-Only Protection Active:</span> Only this host PC (
+              <span className="font-mono">localhost</span>) can upload, modify, or reset data. All
+              Cloudflare and LAN viewer links are strictly read-only.
+            </div>
+          </div>
+
+          {loading && !info && (
+            <div className="text-xs text-[#5E5C56] py-4 text-center">
+              Checking Cloudflare Tunnel and LAN status...
+            </div>
+          )}
+
+          {error && (
+            <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#B91C1C]/30 text-xs text-[#B91C1C]">
+              {error}
+            </div>
+          )}
+
+          {info && (
+            <>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#1C1C1A]">
+                    Cloudflare HTTPS Link (Phones &amp; Remote PCs)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => void loadShareInfo()}
+                    disabled={loading}
+                    className="inline-flex items-center gap-1 text-xs text-[#5E5C56] hover:text-[#1C1C1A] cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+
+                {info.cloudflare.status === 'running' && info.cloudflare.url ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-[#FAF9F5] border border-[#0F766E]">
+                      <span className="font-mono text-xs text-[#1C1C1A] truncate">
+                        {info.cloudflare.url}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void copyText(info.cloudflare.url!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-white border border-[#C6C1B5] hover:border-[#1C1C1A] text-[#1C1C1A] cursor-pointer"
+                        >
+                          {copiedUrl === info.cloudflare.url ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void stopCloudflare()}
+                          disabled={togglingTunnel}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-white border border-[#B91C1C]/40 text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                        >
+                          <Square className="w-3 h-3" />
+                          Stop
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-[#5E5C56]">
+                      Anyone with this HTTPS link can view the dashboard on mobile or desktop
+                      browsers—no app, VPN, or firewall setup required.
+                    </p>
+                  </div>
+                ) : isStarting ? (
+                  <div className="p-4 rounded-lg bg-[#FAF9F5] border border-[#DDD9CE] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 text-xs text-[#1C1C1A]">
+                      <Loader2 className="w-4 h-4 text-[#0F766E] animate-spin shrink-0" />
+                      <span>
+                        {info.cloudflare.status === 'downloading'
+                          ? 'Downloading portable Cloudflare Tunnel (first time only)...'
+                          : 'Creating secure HTTPS Cloudflare link...'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void stopCloudflare()}
+                      className="px-2.5 py-1 text-xs font-medium rounded border border-[#C6C1B5] bg-white text-[#5E5C56] hover:text-[#1C1C1A] cursor-pointer shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-lg bg-[#FAF9F5] border border-[#DDD9CE] space-y-3">
+                    {info.cloudflare.status === 'error' && info.cloudflare.error && (
+                      <div className="p-2.5 rounded bg-[#FEF2F2] border border-[#B91C1C]/30 text-xs text-[#B91C1C]">
+                        {info.cloudflare.error}
+                      </div>
+                    )}
+                    <p className="text-xs text-[#5E5C56]">
+                      Generate a secure HTTPS link through Cloudflare so phones and remote laptops
+                      can view your analytics anywhere without installing any app or opening firewall
+                      ports.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void startCloudflare()}
+                      disabled={togglingTunnel}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1C1C1A] text-white hover:bg-[#33322E] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Cloud className="w-4 h-4" />
+                      <span>
+                        {info.cloudflare.status === 'error'
+                          ? 'Retry Cloudflare Link'
+                          : 'Start Cloudflare Link'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#1C1C1A]">
+                  Same-Wi-Fi / Office LAN Viewers
+                </h3>
+                {info.lanUrls.length > 0 ? (
+                  <div className="space-y-2">
+                    {info.lanUrls.map((url) => (
+                      <div
+                        key={url}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#FAF9F5] border border-[#C6C1B5]"
+                      >
+                        <span className="font-mono text-xs text-[#1C1C1A] truncate">{url}</span>
+                        <button
+                          type="button"
+                          onClick={() => void copyText(url)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-white border border-[#C6C1B5] hover:border-[#1C1C1A] text-[#1C1C1A] shrink-0 cursor-pointer"
+                        >
+                          {copiedUrl === url ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                    <p className="text-[11px] text-[#5E5C56]">
+                      For LAN links (without Cloudflare), run{' '}
+                      <span className="font-mono text-[#1C1C1A]">
+                        Enable Network Sharing (Firewall).bat
+                      </span>{' '}
+                      once if devices on the same Wi-Fi cannot connect.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#5E5C56]">No active LAN IPv4 address detected.</p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="px-6 py-4 bg-[#F6F5F0] border-t border-[#DDD9CE] flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-[#1C1C1A] text-white hover:bg-[#33322E] cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function InfoModal({ open, onClose }: InfoModalProps) {

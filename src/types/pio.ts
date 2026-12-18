@@ -75,6 +75,7 @@ export interface StoreOption {
 
 export interface WorkspaceOverview {
   hasData: boolean;
+  canEdit?: boolean;
   files: UploadedFileSummary[];
   regions: string[];
   stores: StoreOption[];

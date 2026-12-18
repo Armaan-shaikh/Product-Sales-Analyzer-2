@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Database,
   FileSpreadsheet,
   Loader2,
   PackageCheck,
   PackageX,
+  RefreshCw,
   Search,
   Sparkles,
   Store,
@@ -44,10 +46,12 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { QuebusterSyncModal } from './QuebusterSyncModal.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface StockTransferModuleProps {
   overview: WorkspaceOverview | null;
+  canEdit?: boolean;
   region: string;
   store: string;
   startDate: string;
@@ -83,6 +87,7 @@ interface UploadProgressState {
 
 export function StockTransferModule({
   overview,
+  canEdit = true,
   region,
   store,
   startDate,
@@ -112,6 +117,7 @@ export function StockTransferModule({
   const [deadStockSearch, setDeadStockSearch] = useState<string>('');
   const [showUploadPanel, setShowUploadPanel] = useState<boolean>(false);
   const [showMatchedStores, setShowMatchedStores] = useState<boolean>(false);
+  const [quebusterOpen, setQuebusterOpen] = useState<boolean>(false);
 
   const [data, setData] = useState<StockTransferResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -249,6 +255,17 @@ export function StockTransferModule({
     if (!isActive) return;
     void fetchAnalysis(false);
   }, [isActive, fetchAnalysis]);
+
+  // Periodically check for updated hourly stock snapshots while tab is active
+  useEffect(() => {
+    if (!isActive) return;
+    const timer = window.setInterval(() => {
+      if (uploadProgress !== null) return;
+      lastFetchedSignatureRef.current = '';
+      void fetchAnalysis(true);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isActive, uploadProgress, fetchAnalysis]);
 
   const isJobRunning = (job: StockIngestJob | null): boolean =>
     job !== null &&
@@ -610,6 +627,16 @@ export function StockTransferModule({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setQuebusterOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1C1C1A] text-white hover:bg-[#33322E] transition-colors cursor-pointer"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>QueueBuster Auto-Sync</span>
+            </button>
+          )}
           {overview && overview.hasData && (
             <button
               type="button"
@@ -738,13 +765,15 @@ export function StockTransferModule({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('import')}
-            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1C1C1A] text-[#F6F5F0] hover:bg-[#333330] transition-colors shrink-0 cursor-pointer"
-          >
-            Go to Import PIO Data
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => onNavigate('import')}
+              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1C1C1A] text-[#F6F5F0] hover:bg-[#333330] transition-colors shrink-0 cursor-pointer"
+            >
+              Go to Import PIO Data
+            </button>
+          )}
         </div>
       )}
 
@@ -801,8 +830,29 @@ export function StockTransferModule({
         </div>
       )}
 
-      {/* Upload Dropzone (always shown when no snapshot exists, or toggled via "Replace Report") */}
-      {(!data?.hasSnapshot || showUploadPanel) && renderUploadCard()}
+      {/* Upload Dropzone (Host only; viewers see read-only waiting notice when no snapshot exists) */}
+      {canEdit && (!data?.hasSnapshot || showUploadPanel) && renderUploadCard()}
+      {!canEdit && !data?.hasSnapshot && !loading && (
+        <section className="bg-white border border-[#DDD9CE] rounded-xl p-8 text-center max-w-2xl mx-auto my-6 space-y-3">
+          <Database className="w-7 h-7 mx-auto text-[#5E5C56]" />
+          <h2 className="font-display text-lg font-semibold text-[#1C1C1A]">
+            Waiting for Host Stock Snapshot
+          </h2>
+          <p className="text-sm text-[#5E5C56] max-w-lg mx-auto">
+            This session is in view-only mode. Once the host computer uploads a Store-Wise Stock
+            Level or Opening &amp; Closing Stock file, cover-days and transfer insights will appear here.
+          </p>
+          <button
+            type="button"
+            onClick={() => void fetchAnalysis(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#1C1C1A] hover:bg-[#EFECE5] disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Check for Stock Data</span>
+          </button>
+        </section>
+      )}
 
       {/* Main Stock vs Cover Days Analysis Workspace */}
       {data?.hasSnapshot && data.snapshot && (
@@ -885,36 +935,57 @@ export function StockTransferModule({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <label className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg text-xs">
-                  <Calendar className="w-3.5 h-3.5 text-[#0F766E]" />
-                  <span className="text-[#5E5C56] font-medium">Report Day:</span>
-                  <input
-                    type="date"
-                    value={reportDateInput}
-                    disabled={updatingDate}
-                    onChange={(e) => void handleUpdateSnapshotDate(e.target.value)}
-                    className="font-mono font-semibold text-[#1C1C1A] bg-transparent focus:outline-none cursor-pointer"
-                  />
-                </label>
+                {canEdit ? (
+                  <>
+                    <label className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg text-xs">
+                      <Calendar className="w-3.5 h-3.5 text-[#0F766E]" />
+                      <span className="text-[#5E5C56] font-medium">Report Day:</span>
+                      <input
+                        type="date"
+                        value={reportDateInput}
+                        disabled={updatingDate}
+                        onChange={(e) => void handleUpdateSnapshotDate(e.target.value)}
+                        className="font-mono font-semibold text-[#1C1C1A] bg-transparent focus:outline-none cursor-pointer"
+                      />
+                    </label>
 
-                <button
-                  type="button"
-                  onClick={() => setShowUploadPanel((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors cursor-pointer"
-                >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>Upload New File</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuebusterOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#0F766E] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#0F766E] hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>QueueBuster Sync</span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={clearing}
-                  onClick={handleClearSnapshot}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] text-[#B91C1C] bg-white hover:bg-[#FEF2F2] hover:border-[#B91C1C]/40 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowUploadPanel((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors cursor-pointer"
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" />
+                      <span>Upload New File</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={clearing}
+                      onClick={handleClearSnapshot}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] text-[#B91C1C] bg-white hover:bg-[#FEF2F2] hover:border-[#B91C1C]/40 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg text-xs">
+                    <Calendar className="w-3.5 h-3.5 text-[#0F766E]" />
+                    <span className="text-[#5E5C56] font-medium">Report Day:</span>
+                    <span className="font-mono font-semibold text-[#1C1C1A]">
+                      {formatShortDate(data.snapshot.reportDate)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2168,6 +2239,16 @@ export function StockTransferModule({
             </section>
           )}
         </>
+      )}
+      {canEdit && (
+        <QuebusterSyncModal
+          open={quebusterOpen}
+          onClose={() => setQuebusterOpen(false)}
+          onSnapshotUpdated={() => {
+            lastFetchedSignatureRef.current = '';
+            void fetchAnalysis(true);
+          }}
+        />
       )}
     </div>
   );

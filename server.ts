@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
@@ -7,12 +8,15 @@ import { createServer as createViteServer } from 'vite';
 import type { ExportListId } from './src/types/pio.ts';
 import { buildTechSpecsPptxBuffer } from './server/exportPptx.ts';
 import { buildListWorkbookBuffer } from './server/exportXlsx.ts';
+import { cloudflareTunnel, type CloudflareTunnelStatus } from './server/cloudflareTunnel.ts';
+import { quebusterSync } from './server/quebusterSync.ts';
+import { stockWatcher } from './server/stockWatcher.ts';
 import { jobManager, UPLOAD_DIR } from './server/ingest.ts';
 import { enqueueSampleDatasetJob } from './server/sampleData.ts';
 import { stockJobManager, stockStore } from './server/stockStore.ts';
 import { analyticsStore } from './server/store.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const ALLOWED_EXTS = new Set(['.csv', '.xlsx']);
 const MAX_FILE_SIZE_BYTES = 300 * 1024 * 1024; // 300 MB per regional file (easily handles 50MB+ files)
 const CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB chunks safely stay below 32 MB proxy limits
@@ -143,12 +147,190 @@ function csvCell(val: unknown): string {
   return s;
 }
 
+function isLanIp(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4) return false;
+  if (parts[0] === 192 && parts[1] === 168) return true;
+  if (parts[0] === 10) return true;
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  return false;
+}
+
+interface ShareInfo {
+  port: number;
+  hostUrl: string;
+  lanUrls: string[];
+  cloudflare: CloudflareTunnelStatus;
+}
+
+function getLanUrls(port: number): string[] {
+  const ifaces = os.networkInterfaces();
+  const lanIpSet = new Set<string>();
+
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (!entries) continue;
+    const lowerName = name.toLowerCase();
+    for (const entry of entries) {
+      if (entry.family !== 'IPv4' || entry.internal) continue;
+      if (
+        isLanIp(entry.address) &&
+        !lowerName.includes('vethernet') &&
+        !lowerName.includes('wsl') &&
+        !lowerName.includes('docker') &&
+        !lowerName.includes('vmware') &&
+        !lowerName.includes('virtualbox') &&
+        !lowerName.includes('tailscale')
+      ) {
+        lanIpSet.add(entry.address);
+      }
+    }
+  }
+
+  return Array.from(lanIpSet).map((ip) => `http://${ip}:${port}`);
+}
+
+function getShareInfo(port: number): ShareInfo {
+  return {
+    port,
+    hostUrl: `http://localhost:${port}`,
+    lanUrls: getLanUrls(port),
+    cloudflare: cloudflareTunnel.getStatus(),
+  };
+}
+
+function isHostRequest(req: express.Request): boolean {
+  const remoteAddr = req.socket.remoteAddress || '';
+  const isLoopback =
+    remoteAddr === '127.0.0.1' ||
+    remoteAddr === '::1' ||
+    remoteAddr === '::ffff:127.0.0.1';
+  if (!isLoopback) return false;
+  // Local reverse proxies/tunnels (e.g. tailscale serve, cloudflared, ngrok) connect from
+  // 127.0.0.1 but attach forwarding/identity headers; treat them as remote view-only clients.
+  if (
+    req.headers['x-forwarded-for'] ||
+    req.headers['x-forwarded-host'] ||
+    req.headers['x-real-ip'] ||
+    req.headers['cf-connecting-ip'] ||
+    req.headers['forwarded'] ||
+    req.headers['tailscale-user-login'] ||
+    req.headers['tailscale-user-name']
+  ) {
+    return false;
+  }
+  return true;
+}
+
+const requireHost: express.RequestHandler = (req, res, next) => {
+  if (!isHostRequest(req)) {
+    res.status(403).json({
+      error: 'View-only mode: only the host computer can upload, modify, or reset data.',
+    });
+    return;
+  }
+  next();
+};
+
 async function startServer() {
+  stockWatcher.start();
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, maxFileSizeBytes: MAX_FILE_SIZE_BYTES, chunkSizeBytes: CHUNK_SIZE_BYTES });
+  app.get('/api/health', (req, res) => {
+    res.json({
+      ok: true,
+      canEdit: isHostRequest(req),
+      maxFileSizeBytes: MAX_FILE_SIZE_BYTES,
+      chunkSizeBytes: CHUNK_SIZE_BYTES,
+    });
+  });
+
+  app.get('/api/share-info', requireHost, (_req, res) => {
+    res.json(getShareInfo(PORT));
+  });
+
+  app.post('/api/share/cloudflare/start', requireHost, (_req, res) => {
+    res.json({
+      ...getShareInfo(PORT),
+      cloudflare: cloudflareTunnel.start(PORT),
+    });
+  });
+
+  app.post('/api/share/cloudflare/stop', requireHost, (_req, res) => {
+    res.json({
+      ...getShareInfo(PORT),
+      cloudflare: cloudflareTunnel.stop(),
+    });
+  });
+
+  // --- QueueBuster Hourly Browser Sync & Stock Watch Folder (Host Only) ---
+  app.get('/api/quebuster/status', requireHost, (_req, res) => {
+    res.json({
+      ...quebusterSync.getStatus(),
+      watcher: stockWatcher.getStatus(),
+    });
+  });
+
+  app.post('/api/quebuster/config', requireHost, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const status = quebusterSync.updateConfig({
+      reportUrl: typeof body.reportUrl === 'string' ? body.reportUrl : undefined,
+      exportSelector: typeof body.exportSelector === 'string' ? body.exportSelector : undefined,
+      intervalMinutes:
+        body.intervalMinutes !== undefined ? Number(body.intervalMinutes) : undefined,
+      enabled: body.enabled !== undefined ? Boolean(body.enabled) : undefined,
+      headless: body.headless !== undefined ? Boolean(body.headless) : undefined,
+    });
+    res.json({
+      ...status,
+      watcher: stockWatcher.getStatus(),
+    });
+  });
+
+  app.post('/api/quebuster/login/open', requireHost, async (req, res) => {
+    try {
+      const targetUrl = typeof req.body?.reportUrl === 'string' ? req.body.reportUrl : undefined;
+      const status = await quebusterSync.openLoginBrowser(targetUrl);
+      res.json({
+        ...status,
+        watcher: stockWatcher.getStatus(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to open QueueBuster login browser.',
+      });
+    }
+  });
+
+  app.post('/api/quebuster/login/close', requireHost, async (_req, res) => {
+    const status = await quebusterSync.closeLoginBrowser();
+    res.json({
+      ...status,
+      watcher: stockWatcher.getStatus(),
+    });
+  });
+
+  app.post('/api/quebuster/sync', requireHost, (_req, res) => {
+    try {
+      const status = quebusterSync.triggerSync();
+      res.status(202).json({
+        ...status,
+        watcher: stockWatcher.getStatus(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to start QueueBuster sync.',
+      });
+    }
+  });
+
+  app.get('/api/quebuster/error-screenshot', requireHost, (_req, res) => {
+    const shotPath = quebusterSync.getErrorScreenshotPath();
+    if (!shotPath) {
+      res.status(404).json({ error: 'No error screenshot available.' });
+      return;
+    }
+    res.sendFile(shotPath);
   });
 
   app.get('/api/overview', (req, res) => {
@@ -156,11 +338,14 @@ async function startServer() {
     const store = qStr(req.query.store);
     const startDate = qDate(req.query.startDate);
     const endDate = qDate(req.query.endDate);
-    res.json(analyticsStore.getOverview({ region, store, startDate, endDate }));
+    res.json({
+      ...analyticsStore.getOverview({ region, store, startDate, endDate }),
+      canEdit: isHostRequest(req),
+    });
   });
 
   // --- Standard Multipart Upload (for small files <= 4 MB or direct API callers) ---
-  app.post('/api/upload', (req, res) => {
+  app.post('/api/upload', requireHost, (req, res) => {
     upload.array('files', 12)(req, res, (err) => {
       if (err) {
         res.status(400).json({ error: err.message || 'Upload failed' });
@@ -181,7 +366,7 @@ async function startServer() {
   });
 
   // --- Chunked Binary Upload Pipeline (handles 50 MB - 300 MB files reliably past proxy limits) ---
-  app.post('/api/upload/init', async (req, res) => {
+  app.post('/api/upload/init', requireHost, async (req, res) => {
     const fileName = qStr(req.body?.fileName);
     const totalSizeBytes = Number(req.body?.totalSizeBytes);
 
@@ -232,6 +417,7 @@ async function startServer() {
 
   app.post(
     '/api/upload/chunk',
+    requireHost,
     express.raw({ type: 'application/octet-stream', limit: '10mb' }),
     async (req, res) => {
       const uploadId = qStr(req.header('x-upload-id'));
@@ -288,7 +474,7 @@ async function startServer() {
     },
   );
 
-  app.post('/api/upload/complete', async (req, res) => {
+  app.post('/api/upload/complete', requireHost, async (req, res) => {
     const uploadId = qStr(req.body?.uploadId);
     if (!uploadId) {
       res.status(400).json({ error: 'Missing uploadId.' });
@@ -317,7 +503,7 @@ async function startServer() {
     res.status(202).json({ job });
   });
 
-  app.post('/api/upload/abort', async (req, res) => {
+  app.post('/api/upload/abort', requireHost, async (req, res) => {
     const uploadId = qStr(req.body?.uploadId);
     if (uploadId) {
       const session = chunkSessions.get(uploadId);
@@ -330,7 +516,7 @@ async function startServer() {
   });
 
   // --- Sample Dataset & Job Polling ---
-  app.post('/api/sample', (_req, res) => {
+  app.post('/api/sample', requireHost, (_req, res) => {
     const job = enqueueSampleDatasetJob();
     res.status(202).json({ job });
   });
@@ -348,7 +534,7 @@ async function startServer() {
     res.json({ job });
   });
 
-  app.delete('/api/files/:fileId', (req, res) => {
+  app.delete('/api/files/:fileId', requireHost, (req, res) => {
     const removed = analyticsStore.removeFile(req.params.fileId);
     if (!removed) {
       res.status(404).json({ error: 'File not found' });
@@ -357,14 +543,14 @@ async function startServer() {
     res.json({ removed: true });
   });
 
-  app.post('/api/reset', (_req, res) => {
+  app.post('/api/reset', requireHost, (_req, res) => {
     analyticsStore.reset();
     stockStore.reset();
     res.json({ reset: true });
   });
 
   // --- Opening & Closing Stock Upload, Date Management, & Cover-Days Transfer Analysis ---
-  app.post('/api/stock/upload', (req, res) => {
+  app.post('/api/stock/upload', requireHost, (req, res) => {
     upload.single('file')(req, res, (err) => {
       if (err) {
         res.status(400).json({ error: err.message || 'Stock upload failed' });
@@ -386,7 +572,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/stock/upload/complete', async (req, res) => {
+  app.post('/api/stock/upload/complete', requireHost, async (req, res) => {
     const uploadId = qStr(req.body?.uploadId);
     const reportDate = qStr(req.body?.reportDate) || new Date().toISOString().slice(0, 10);
     if (!uploadId) {
@@ -417,7 +603,7 @@ async function startServer() {
     res.status(202).json({ job });
   });
 
-  app.post('/api/stock/sample', (req, res) => {
+  app.post('/api/stock/sample', requireHost, (req, res) => {
     const reportDate = qStr(req.body?.reportDate);
     const job = stockJobManager.enqueueSampleSnapshotJob(reportDate);
     res.status(202).json({ job });
@@ -436,7 +622,7 @@ async function startServer() {
     res.json({ job });
   });
 
-  app.patch('/api/stock/date', (req, res) => {
+  app.patch('/api/stock/date', requireHost, (req, res) => {
     const reportDate = qStr(req.body?.reportDate);
     if (!reportDate || !/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
       res.status(400).json({ error: 'Invalid reportDate. Expected YYYY-MM-DD.' });
@@ -450,7 +636,7 @@ async function startServer() {
     res.json({ snapshot });
   });
 
-  app.delete('/api/stock', (_req, res) => {
+  app.delete('/api/stock', requireHost, (_req, res) => {
     stockStore.reset();
     res.json({ cleared: true });
   });
@@ -817,6 +1003,12 @@ async function startServer() {
     res.send(lines.join('\n'));
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'API endpoint not found. Restart the PIO Analyser server if you recently updated the app.',
+    });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -832,7 +1024,13 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`PIO Analyser server running on http://0.0.0.0:${PORT}`);
+    console.log(`PIO Analyser Host Admin (upload enabled): http://localhost:${PORT}`);
+    const info = getShareInfo(PORT);
+    for (const lanUrl of info.lanUrls) {
+      console.log(`Same-Wi-Fi Viewer URL (view-only):     ${lanUrl}`);
+    }
+    console.log(`Stock Watch Folder (auto-ingest):    ${stockWatcher.watchDir}`);
+    console.log('Remote Mobile/Web Link:                Click "Share View" in the app to start a Cloudflare HTTPS link.');
   });
   // Allow long-running streaming uploads and Excel generation without premature socket timeout
   server.requestTimeout = 0;

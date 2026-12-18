@@ -3,6 +3,12 @@
 /dist/
 /node_modules/
 /runtime/node.exe
+/runtime/cloudflared.exe
+/runtime/cloudflared.exe.downloading
+/runtime/quebuster-browser-profile/
+/runtime/quebuster-config.json
+/runtime/quebuster-last-error.png
+/stock-inbox/
 /runtime/node_modules/
 .DS_Store
 /*.log

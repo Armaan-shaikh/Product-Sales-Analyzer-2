@@ -13,6 +13,7 @@ import {
   PieChart,
   Scale,
   Settings,
+  Share2,
   ShieldCheck,
   Store,
   Target,
@@ -27,7 +28,7 @@ import type {
 } from './types/pio.ts';
 import { apiJson, buildScopeQuery, formatNumber, formatShortDate } from './lib/format.ts';
 import { EmptyDataState } from './components/EmptyDataState.tsx';
-import { InfoModal, ResetModal, SettingsModal } from './components/LayoutModals.tsx';
+import { InfoModal, ResetModal, SettingsModal, ShareModal } from './components/LayoutModals.tsx';
 import { TechSpecsModal } from './components/TechSpecsModal.tsx';
 import { SearchableSelect } from './components/SearchableSelect.tsx';
 import { DateRangePicker } from './components/DateRangePicker.tsx';
@@ -92,31 +93,83 @@ const CHUNK_THRESHOLD_BYTES = 4 * 1024 * 1024;
 function PioHexLogo() {
   return (
     <svg
-      width="50"
-      height="54"
-      viewBox="0 0 50 54"
+      width="74"
+      height="62"
+      viewBox="0 0 88 74"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      aria-label="PIO Emblem"
+      aria-label="DFH Eat Healthy Emblem"
       className="shrink-0"
     >
+      <polygon points="44,4 80,17 80,57 44,70 8,57 8,17" fill="#FFFFFF" />
       <path
-        d="M25 2L46.6506 14.5V39.5L25 52L3.34936 39.5V14.5L25 2Z"
+        d="M8 27V17L44 4L80 17V27"
         stroke="#1C1C1A"
-        strokeWidth="2"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 47V57L44 70L80 57V47"
+        stroke="#1C1C1A"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M44 18C39 16 33 17 29 19C33 21.5 39 21.5 44 19Z"
+        fill="#0F766E"
+        fillOpacity="0.22"
+        stroke="#0F766E"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M44 18C49 16 55 17 59 19C55 21.5 49 21.5 44 19Z"
+        fill="#0F766E"
+        fillOpacity="0.22"
+        stroke="#0F766E"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M45 16.5C42 12.5 37.5 11.5 36.5 13C35.5 14.5 38.5 18 43 18.5"
+        fill="#EFECE5"
+        stroke="#1C1C1A"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M43 19.5C46 21 50.5 19.5 51.5 16.8C52 15.2 49.5 13.5 46.5 14.2C43.8 14.8 41.5 17.5 43 19.5Z"
         fill="#FFFFFF"
+        stroke="#1C1C1A"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
       />
       <text
-        x="25"
-        y="31.5"
+        x="44"
+        y="42.5"
         textAnchor="middle"
         fill="#1C1C1A"
-        fontFamily="Plus Jakarta Sans, sans-serif"
-        fontWeight="700"
-        fontSize="14.5"
-        letterSpacing="0.06em"
+        fontFamily="Georgia, 'Times New Roman', serif"
+        fontWeight="900"
+        fontSize="21"
+        letterSpacing="1.2"
       >
-        PIO
+        DFH
+      </text>
+      <text
+        x="44"
+        y="54"
+        textAnchor="middle"
+        fill="#5E5C56"
+        fontFamily="Plus Jakarta Sans, DM Sans, sans-serif"
+        fontWeight="700"
+        fontSize="6.4"
+        letterSpacing="1.2"
+      >
+        EAT HEALTHY
       </text>
     </svg>
   );
@@ -141,9 +194,19 @@ export default function App() {
   const [resetOpen, setResetOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [techSpecsOpen, setTechSpecsOpen] = useState(false);
   const [stockMounted, setStockMounted] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
+
+  const isViewer = overview?.canEdit === false;
+  const canEdit = !isViewer;
+
+  useEffect(() => {
+    if (isViewer && activeModule === 'import') {
+      setActiveModule('product-info');
+    }
+  }, [isViewer, activeModule]);
 
   useEffect(() => {
     if (activeModule === 'stock-transfer') {
@@ -176,6 +239,14 @@ export default function App() {
   useEffect(() => {
     void refreshOverview(region, store, startDate, endDate);
   }, [region, store, startDate, endDate, refreshOverview]);
+
+  useEffect(() => {
+    if (!isViewer || overview?.hasData) return;
+    const timer = window.setInterval(() => {
+      void refreshOverview(region, store, startDate, endDate);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [isViewer, overview?.hasData, region, store, startDate, endDate, refreshOverview]);
 
   // Poll running background jobs until completion
   useEffect(() => {
@@ -409,33 +480,44 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            setActiveModule('import');
+            setActiveModule(canEdit ? 'import' : 'product-info');
             setMobileNavOpen(false);
           }}
           className="flex items-center gap-3 cursor-pointer"
-          aria-label="Return to Import Data"
+          aria-label={canEdit ? 'Return to Import Data' : 'Return to Product Info'}
         >
           <PioHexLogo />
         </button>
       </div>
 
-      {/* Primary Import Data Button */}
-      <div className="p-3 border-b border-[#DDD9CE]">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveModule('import');
-            setMobileNavOpen(false);
-          }}
-          className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition-colors border cursor-pointer ${
-            activeModule === 'import'
-              ? 'bg-[#EFECE5] text-[#1C1C1A] border-[#1C1C1A]'
-              : 'bg-white text-[#1C1C1A] border-[#C6C1B5] hover:bg-[#EFECE5]'
-          }`}
-        >
-          Import Data
-        </button>
-      </div>
+      {/* Primary Import Data Button (Host Only) */}
+      {canEdit ? (
+        <div className="p-3 border-b border-[#DDD9CE]">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModule('import');
+              setMobileNavOpen(false);
+            }}
+            className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition-colors border cursor-pointer ${
+              activeModule === 'import'
+                ? 'bg-[#EFECE5] text-[#1C1C1A] border-[#1C1C1A]'
+                : 'bg-white text-[#1C1C1A] border-[#C6C1B5] hover:bg-[#EFECE5]'
+            }`}
+          >
+            Import Data
+          </button>
+        </div>
+      ) : (
+        <div className="px-4 py-2.5 border-b border-[#DDD9CE] bg-[#EFECE5]/60">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+            View-Only Access
+          </div>
+          <div className="text-[11px] text-[#78756E] mt-0.5">
+            Uploads managed by host PC
+          </div>
+        </div>
+      )}
 
       {/* Module Navigation List */}
       <nav className="flex-1 overflow-y-auto divide-y divide-[#E7E3D9]" aria-label="Analysis Modules">
@@ -529,6 +611,11 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {isViewer && (
+              <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#EFECE5] border border-[#C6C1B5] text-[#5E5C56] whitespace-nowrap">
+                View-Only
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -538,14 +625,27 @@ export default function App() {
             >
               <Settings className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => setResetOpen(true)}
-              disabled={!hasData}
-              className="px-4 py-1.5 rounded-full border border-[#1C1C1A] bg-white hover:bg-[#1C1C1A] hover:text-white text-sm font-medium text-[#1C1C1A] transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Reset
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setShareOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#0F766E] bg-[#F0FDFA] hover:bg-[#0F766E] hover:text-white text-xs sm:text-sm font-medium text-[#0F766E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Get Cloudflare and LAN view-only links"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Share View</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setResetOpen(true)}
+                disabled={!hasData}
+                className="px-4 py-1.5 rounded-full border border-[#1C1C1A] bg-white hover:bg-[#1C1C1A] hover:text-white text-sm font-medium text-[#1C1C1A] transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setInfoOpen(true)}
@@ -697,7 +797,7 @@ export default function App() {
 
         {/* Active Module Viewport */}
         <main className="flex-1 px-5 sm:px-8 pb-12 pt-2 max-w-[1440px] w-full">
-          {activeModule === 'import' && (
+          {activeModule === 'import' && canEdit && (
             <ImportModule
               overview={overview}
               activeJobs={activeJobs}
@@ -720,10 +820,20 @@ export default function App() {
             activeModule !== 'stock-transfer' &&
             (!hasData || !overview) && (
               <EmptyDataState
-                title={`Load PIO Data to Run ${MODULE_TITLES[activeModule]}`}
-                description="Upload your regional CSV or Excel files under Import Data, or load the 4-region sample dataset (104 stores across Bangalore, Chennai/Coimbatore, Hyderabad, and North) to explore this module immediately."
+                title={
+                  canEdit
+                    ? `Load PIO Data to Run ${MODULE_TITLES[activeModule]}`
+                    : 'Waiting for Host Data'
+                }
+                description={
+                  canEdit
+                    ? 'Upload your regional CSV or Excel files under Import Data, or load the 4-region sample dataset (104 stores across Bangalore, Chennai/Coimbatore, Hyderabad, and North) to explore this module immediately.'
+                    : 'This session is in view-only mode. Once the host computer uploads the regional sales reports, all analytics will appear here automatically.'
+                }
+                canEdit={canEdit}
                 onGoToImport={() => setActiveModule('import')}
                 onLoadSample={handleLoadSample}
+                onRefresh={() => void refreshOverview(region, store, startDate, endDate)}
                 isLoadingSample={isLoadingSample}
               />
             )}
@@ -869,6 +979,7 @@ export default function App() {
             <div className={activeModule === 'stock-transfer' ? '' : 'hidden'}>
               <StockTransferModule
                 overview={overview}
+                canEdit={canEdit}
                 region={region}
                 store={store}
                 startDate={startDate}
@@ -890,13 +1001,18 @@ export default function App() {
         onChange={setSettings}
         onClose={() => setSettingsOpen(false)}
       />
-      <ResetModal
-        open={resetOpen}
-        fileCount={overview?.files.length || 0}
-        isResetting={isResetting}
-        onConfirm={handleReset}
-        onClose={() => setResetOpen(false)}
-      />
+      {canEdit && (
+        <ResetModal
+          open={resetOpen}
+          fileCount={overview?.files.length || 0}
+          isResetting={isResetting}
+          onConfirm={handleReset}
+          onClose={() => setResetOpen(false)}
+        />
+      )}
+      {canEdit && (
+        <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      )}
       <InfoModal open={infoOpen} onClose={() => setInfoOpen(false)} />
       <TechSpecsModal open={techSpecsOpen} onClose={() => setTechSpecsOpen(false)} />
 
@@ -910,6 +1026,21 @@ export default function App() {
         <FileCode2 className="w-3.5 h-3.5 shrink-0" />
         <span>Tech, APIs & Formulas</span>
       </button>
+
+      {/* Bottom-Right Developer Watermark across all pages */}
+      <div
+        className="fixed bottom-2.5 right-3.5 sm:bottom-3 sm:right-5 z-20 pointer-events-none select-none flex items-center gap-1.5 opacity-75"
+        aria-label="Developed by Shaikh Armaan"
+      >
+        <span className="text-[10px] sm:text-[11px] font-medium tracking-wide text-[#5E5C56]">
+          Developed by
+        </span>
+        <img
+          src="/assets/developer-signature.png"
+          alt="Developer signature"
+          className="h-8 sm:h-9 w-auto object-contain"
+        />
+      </div>
     </div>
   );
 }
