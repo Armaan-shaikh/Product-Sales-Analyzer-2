@@ -32,7 +32,7 @@ export interface QuebusterStatus {
 }
 
 const DEFAULT_CONFIG: QuebusterConfig = {
-  reportUrl: '',
+  reportUrl: 'https://report.queuebuster.co/reports/storeWiseStockLevel',
   exportSelector: '',
   intervalMinutes: 60,
   enabled: false,
@@ -61,10 +61,8 @@ function findWindowsBrowserExecutable(): { channel?: 'chrome' | 'msedge'; execut
 async function launchPersistentBrowser(
   profileDir: string,
   headless: boolean,
-  downloadsPath: string,
 ): Promise<BrowserContext> {
   fs.mkdirSync(profileDir, { recursive: true });
-  fs.mkdirSync(downloadsPath, { recursive: true });
 
   const browserChoice = findWindowsBrowserExecutable();
   try {
@@ -72,7 +70,6 @@ async function launchPersistentBrowser(
       ...browserChoice,
       headless,
       acceptDownloads: true,
-      downloadsPath,
       viewport: headless ? { width: 1440, height: 900 } : null,
       args: ['--disable-blink-features=AutomationControlled'],
     });
@@ -82,7 +79,6 @@ async function launchPersistentBrowser(
         channel: 'msedge',
         headless,
         acceptDownloads: true,
-        downloadsPath,
         viewport: headless ? { width: 1440, height: 900 } : null,
         args: ['--disable-blink-features=AutomationControlled'],
       });
@@ -162,7 +158,9 @@ async function clickExportAndDownload(
   customSelector: string,
   destDir: string,
 ): Promise<{ filePath: string; fileName: string }> {
-  const downloadPromise = page.waitForEvent('download', { timeout: 60_000 });
+  // Listen at BrowserContext level because QueueBuster's Store Wise Stock Level
+  // opens a new S3 tab/popup to initiate the CSV download.
+  const downloadPromise = page.context().waitForEvent('download', { timeout: 90_000 });
 
   let clickedTarget = false;
   const trimmed = customSelector.trim();
@@ -212,6 +210,8 @@ async function clickExportAndDownload(
           name: /export.*(excel|xlsx|csv)|download.*(excel|xlsx|csv)/i,
         }),
       )) ||
+      // QueueBuster Store Wise Stock Level has a primary "Download" button
+      (await firstVisible(page.getByRole('button', { name: /^download$/i }))) ||
       // QueueBuster Stock Level toolbar places [Download Excel icon] [CSV/Copy icon] [Apply]
       (await firstVisible(
         page.locator(
@@ -239,7 +239,7 @@ async function clickExportAndDownload(
         await genericExport.click();
         clickedTarget = true;
 
-        // Many dashboards open a dropdown menu (e.g. "Excel" / "CSV") after clicking Export
+        // Only click a secondary format item if a dropdown menu actually opens
         const quickRace = await Promise.race([
           downloadPromise.then((d) => ({ type: 'download' as const, d })),
           new Promise<{ type: 'wait' }>((r) => setTimeout(() => r({ type: 'wait' }), 2500)),
@@ -248,8 +248,7 @@ async function clickExportAndDownload(
         if (quickRace.type === 'wait') {
           const menuChoice =
             (await firstVisible(page.getByRole('menuitem', { name: /excel|xlsx|csv/i }))) ||
-            (await firstVisible(page.getByRole('button', { name: /excel|xlsx|csv/i }))) ||
-            (await firstVisible(page.getByText(/export.*excel|download.*excel|excel|xlsx|csv/i)));
+            (await firstVisible(page.locator('[role="menu"] button:has-text("Excel"), [role="menu"] button:has-text("CSV")')));
           if (menuChoice) {
             await menuChoice.click();
           }
@@ -265,6 +264,10 @@ async function clickExportAndDownload(
   }
 
   const download = await downloadPromise;
+  const failure = await download.failure();
+  if (failure) {
+    throw new Error(`QueueBuster download failed: ${failure}`);
+  }
   const tempPath = await download.path();
   const suggested = download.suggestedFilename() || 'quebuster_stock_level';
   const resolvedExt = tempPath
@@ -273,6 +276,7 @@ async function clickExportAndDownload(
       ? '.csv'
       : '.xlsx';
 
+  fs.mkdirSync(destDir, { recursive: true });
   const safeBase = suggested.replace(/[^a-zA-Z0-9._-]+/g, '_');
   const stem = path.basename(safeBase, path.extname(safeBase)) || 'quebuster_stock_level';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -409,7 +413,7 @@ class QuebusterSyncManager {
     this.lastError = null;
     this.state = 'login-open';
 
-    const ctx = await launchPersistentBrowser(this.profileDir, false, stockWatcher.watchDir);
+    const ctx = await launchPersistentBrowser(this.profileDir, false);
     this.loginContext = ctx;
 
     const attachPageTracker = (p: Page) => {
@@ -482,12 +486,11 @@ class QuebusterSyncManager {
       ctx = await launchPersistentBrowser(
         this.profileDir,
         this.config.headless,
-        stockWatcher.watchDir,
       );
       const page = ctx.pages()[0] || (await ctx.newPage());
       let targetUrl = this.config.reportUrl.trim();
       if (/^https?:\/\/manage\.queuebuster\.co(\/home)?\/?$/i.test(targetUrl)) {
-        targetUrl = 'https://report.queuebuster.co/reports/stockLevel';
+        targetUrl = 'https://report.queuebuster.co/reports/storeWiseStockLevel';
       }
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});

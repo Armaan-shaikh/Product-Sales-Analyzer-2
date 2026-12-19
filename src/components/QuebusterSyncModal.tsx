@@ -323,15 +323,17 @@ export function QuebusterSyncModal({
                   htmlFor="qb-report-url"
                   className="block text-xs font-semibold text-[#1C1C1A]"
                 >
-                  QueueBuster Stock Level Report URL
+                  QueueBuster Store Wise Stock Level URL
                 </label>
-                {reportUrl.trim() !== 'https://report.queuebuster.co/reports/stockLevel' && (
+                {reportUrl.trim() !== 'https://report.queuebuster.co/reports/storeWiseStockLevel' && (
                   <button
                     type="button"
-                    onClick={() => setReportUrl('https://report.queuebuster.co/reports/stockLevel')}
+                    onClick={() =>
+                      setReportUrl('https://report.queuebuster.co/reports/storeWiseStockLevel')
+                    }
                     className="text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
                   >
-                    Use Stock Level URL (report.queuebuster.co)
+                    Use Store Wise Stock Level URL
                   </button>
                 )}
               </div>
@@ -340,7 +342,7 @@ export function QuebusterSyncModal({
                 type="url"
                 value={reportUrl}
                 onChange={(e) => setReportUrl(e.target.value)}
-                placeholder="https://report.queuebuster.co/reports/stockLevel"
+                placeholder="https://report.queuebuster.co/reports/storeWiseStockLevel"
                 className="w-full px-3 py-2 text-xs font-mono border border-[#C6C1B5] rounded-lg bg-white focus:outline-none focus:border-[#1C1C1A]"
               />
             </div>
