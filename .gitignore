@@ -8,6 +8,7 @@
 /runtime/quebuster-browser-profile/
 /runtime/quebuster-config.json
 /runtime/quebuster-last-error.png
+/runtime/reviewed-stock.json
 /stock-inbox/
 /runtime/node_modules/
 .DS_Store

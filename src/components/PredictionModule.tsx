@@ -46,6 +46,8 @@ interface PredictionModuleProps {
   endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
 }
 
 export function PredictionModule({
@@ -56,6 +58,8 @@ export function PredictionModule({
   endDate,
   currencySymbol,
   initialProductId,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
 }: PredictionModuleProps) {
   const storesInRegion = useMemo(() => {
     const list =
@@ -159,12 +163,18 @@ export function PredictionModule({
 
   const productOptions = useMemo(
     () =>
-      (data?.products || []).map((p) => ({
-        value: p.productId,
-        label: p.productName,
-        hint: p.category,
-      })),
-    [data?.products],
+      (data?.products || [])
+        .filter((p) => {
+          if (defaultCategory !== 'ALL' && p.category !== defaultCategory) return false;
+          if (defaultSubCategory !== 'ALL' && p.subCategory !== defaultSubCategory) return false;
+          return true;
+        })
+        .map((p) => ({
+          value: p.productId,
+          label: p.productName,
+          hint: p.category,
+        })),
+    [data?.products, defaultCategory, defaultSubCategory],
   );
 
   const trendOptions = useMemo(
@@ -181,6 +191,8 @@ export function PredictionModule({
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.products.filter((p) => {
+      if (defaultCategory !== 'ALL' && p.category !== defaultCategory) return false;
+      if (defaultSubCategory !== 'ALL' && p.subCategory !== defaultSubCategory) return false;
       if (trendFilter !== 'ALL' && p.trend !== trendFilter) return false;
       if (!q) return true;
       return (
@@ -190,7 +202,7 @@ export function PredictionModule({
         p.brand.toLowerCase().includes(q)
       );
     });
-  }, [data, search, trendFilter]);
+  }, [data, search, trendFilter, defaultCategory, defaultSubCategory]);
 
   const chartSeriesData = useMemo(() => {
     if (!data) return [];

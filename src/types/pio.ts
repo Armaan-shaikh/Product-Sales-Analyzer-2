@@ -834,6 +834,35 @@ export interface DeadStockProduct {
   classification: DeadStockClassification;
 }
 
+export interface ReviewedStockItem {
+  reviewKey: string;
+  rowKey: string;
+  storeKey: string;
+  storeId: string;
+  storeName: string;
+  sourceType: string;
+  region: string;
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  unit: string;
+  barcode: string;
+  originalStatus: StockAlertStatus;
+  stockOpening: number;
+  stockClosing: number;
+  currentCoverDays: number | null;
+  targetCoverQty: number;
+  shortageQty: number;
+  surplusQty: number;
+  shortageCost: number;
+  actionLabel: string;
+  remark: string;
+  reviewedAt: string;
+  updatedAt: string;
+  inCurrentSnapshot: boolean;
+}
+
 export interface StockTransferResponse {
   hasSnapshot: boolean;
   hasPioData: boolean;
@@ -851,6 +880,7 @@ export interface StockTransferResponse {
     negativeStockCount: number;
     zeroStockWithDemandCount: number;
     deadStockCount: number;
+    reviewedCount: number;
     totalClosingCost: number;
     totalShortageCost: number;
     totalTransferableValue: number;
@@ -865,6 +895,7 @@ export interface StockTransferResponse {
   transferPlan: InternalTransferSuggestion[];
   deadStock: DeadStockProduct[];
   totalDeadStockCount: number;
+  reviewedItems: ReviewedStockItem[];
 }
 
 export interface TimingAnalysisResponse {
@@ -954,12 +985,19 @@ export interface DataChecksResponse {
   samples: DataIssueSample[];
 }
 
+export type AppThemeId = 'paper' | 'ocean' | 'dark' | 'glass';
+
 export interface AnalysisSettings {
   currencySymbol: string;
   defaultTopN: number;
   defaultBottomN: number;
   discountOutlierThresholdPct: number;
   flagScientificBarcodes: boolean;
+  theme: AppThemeId;
+  defaultRegion: string;
+  defaultStore: string;
+  defaultCategory: string;
+  defaultSubCategory: string;
 }
 
 export type ExportListId =
@@ -1000,5 +1038,6 @@ export type ExportListId =
   | 'stock-store-risk'
   | 'stock-transfer-plan'
   | 'stock-full-snapshot'
-  | 'stock-dead-stock';
+  | 'stock-dead-stock'
+  | 'stock-reviewed';
 

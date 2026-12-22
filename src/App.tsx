@@ -6,7 +6,6 @@ import {
   CalendarClock,
   CalendarRange,
   Compass,
-  FileCode2,
   Info,
   MapPin,
   Menu,
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {
   AnalysisSettings,
+  AppThemeId,
   IngestJob,
   ModuleId,
   WorkspaceOverview,
@@ -29,7 +29,6 @@ import type {
 import { apiJson, buildScopeQuery, formatNumber, formatShortDate } from './lib/format.ts';
 import { EmptyDataState } from './components/EmptyDataState.tsx';
 import { InfoModal, ResetModal, SettingsModal, ShareModal } from './components/LayoutModals.tsx';
-import { TechSpecsModal } from './components/TechSpecsModal.tsx';
 import { SearchableSelect } from './components/SearchableSelect.tsx';
 import { DateRangePicker } from './components/DateRangePicker.tsx';
 import { ImportModule, type UploadTransfer } from './components/ImportModule.tsx';
@@ -89,6 +88,69 @@ const MODULE_TITLES: Record<ModuleId, string> = {
 
 const MAX_CLIENT_FILE_BYTES = 300 * 1024 * 1024;
 const CHUNK_THRESHOLD_BYTES = 4 * 1024 * 1024;
+const SETTINGS_STORAGE_KEY = 'pio_analyser_settings_v1';
+const VALID_THEMES = new Set<AppThemeId>(['paper', 'ocean', 'dark', 'glass']);
+
+const DEFAULT_SETTINGS: AnalysisSettings = {
+  currencySymbol: '₹',
+  defaultTopN: 25,
+  defaultBottomN: 15,
+  discountOutlierThresholdPct: 25,
+  flagScientificBarcodes: true,
+  theme: 'paper',
+  defaultRegion: 'ALL',
+  defaultStore: 'ALL',
+  defaultCategory: 'ALL',
+  defaultSubCategory: 'ALL',
+};
+
+function loadInitialSettings(): AnalysisSettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AnalysisSettings>;
+    const theme = parsed.theme && VALID_THEMES.has(parsed.theme) ? parsed.theme : 'paper';
+    return {
+      currencySymbol:
+        typeof parsed.currencySymbol === 'string' && parsed.currencySymbol.trim()
+          ? parsed.currencySymbol
+          : '₹',
+      defaultTopN:
+        typeof parsed.defaultTopN === 'number'
+          ? Math.min(100, Math.max(10, parsed.defaultTopN))
+          : 25,
+      defaultBottomN:
+        typeof parsed.defaultBottomN === 'number'
+          ? Math.min(25, Math.max(5, parsed.defaultBottomN))
+          : 15,
+      discountOutlierThresholdPct:
+        typeof parsed.discountOutlierThresholdPct === 'number'
+          ? Math.min(60, Math.max(15, parsed.discountOutlierThresholdPct))
+          : 25,
+      flagScientificBarcodes:
+        typeof parsed.flagScientificBarcodes === 'boolean' ? parsed.flagScientificBarcodes : true,
+      theme,
+      defaultRegion:
+        typeof parsed.defaultRegion === 'string' && parsed.defaultRegion.trim()
+          ? parsed.defaultRegion
+          : 'ALL',
+      defaultStore:
+        typeof parsed.defaultStore === 'string' && parsed.defaultStore.trim()
+          ? parsed.defaultStore
+          : 'ALL',
+      defaultCategory:
+        typeof parsed.defaultCategory === 'string' && parsed.defaultCategory.trim()
+          ? parsed.defaultCategory
+          : 'ALL',
+      defaultSubCategory:
+        typeof parsed.defaultSubCategory === 'string' && parsed.defaultSubCategory.trim()
+          ? parsed.defaultSubCategory
+          : 'ALL',
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
 
 function PioHexLogo() {
   return (
@@ -177,8 +239,9 @@ function PioHexLogo() {
 
 export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('import');
-  const [region, setRegion] = useState<string>('ALL');
-  const [store, setStore] = useState<string>('ALL');
+  const [settings, setSettings] = useState<AnalysisSettings>(() => loadInitialSettings());
+  const [region, setRegion] = useState<string>(() => loadInitialSettings().defaultRegion || 'ALL');
+  const [store, setStore] = useState<string>(() => loadInitialSettings().defaultStore || 'ALL');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
@@ -195,12 +258,33 @@ export default function App() {
   const [isResetting, setIsResetting] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [techSpecsOpen, setTechSpecsOpen] = useState(false);
   const [stockMounted, setStockMounted] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
 
   const isViewer = overview?.canEdit === false;
   const canEdit = !isViewer;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme || 'paper';
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [settings]);
+
+  // If saved default region/store is no longer in the loaded dataset, fall back gracefully to ALL
+  useEffect(() => {
+    if (!overview?.hasData) return;
+    if (region !== 'ALL' && !overview.regions.includes(region)) {
+      setRegion('ALL');
+      setStore('ALL');
+      return;
+    }
+    if (store !== 'ALL' && !overview.stores.some((s) => s.storeKey === store)) {
+      setStore('ALL');
+    }
+  }, [overview?.hasData, overview?.regions, overview?.stores, region, store]);
 
   useEffect(() => {
     if (isViewer && activeModule === 'import') {
@@ -213,14 +297,6 @@ export default function App() {
       setStockMounted(true);
     }
   }, [activeModule]);
-
-  const [settings, setSettings] = useState<AnalysisSettings>({
-    currencySymbol: '₹',
-    defaultTopN: 25,
-    defaultBottomN: 15,
-    discountOutlierThresholdPct: 25,
-    flagScientificBarcodes: true,
-  });
 
   const refreshOverview = useCallback(
     async (reg = region, st = store, sDate = startDate, eDate = endDate) => {
@@ -547,33 +623,11 @@ export default function App() {
           );
         })}
       </nav>
-
-      {/* Bottom-Left Corner: Tech Stack, APIs, Costs & Formulas */}
-      <div className="p-3 border-t border-[#C6C1B5] bg-[#F6F5F0] shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            setTechSpecsOpen(true);
-            setMobileNavOpen(false);
-          }}
-          className="w-full text-left px-3 py-2.5 rounded-lg bg-white border border-[#C6C1B5] hover:border-[#1C1C1A] hover:bg-[#EFECE5] transition-colors flex items-center gap-2.5 cursor-pointer"
-        >
-          <FileCode2 className="w-4 h-4 text-[#1C1C1A] shrink-0" strokeWidth={1.75} />
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-[#1C1C1A] leading-tight truncate">
-              Tech, APIs & Formulas
-            </div>
-            <div className="text-[11px] text-[#5E5C56] leading-tight mt-0.5 truncate">
-              Tools, costs & module math
-            </div>
-          </div>
-        </button>
-      </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F6F5F0] text-[#1C1C1A]">
+    <div className="min-h-screen flex bg-[#F6F5F0] text-[#1C1C1A] app-shell">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[252px] shrink-0 sticky top-0 h-screen">
         {sidebarContent}
@@ -620,8 +674,8 @@ export default function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               className="w-9 h-9 rounded-full border border-[#C6C1B5] bg-white hover:border-[#1C1C1A] flex items-center justify-center text-[#1C1C1A] transition-colors cursor-pointer"
-              title="Analysis preferences"
-              aria-label="Analysis preferences"
+              title="Themes, defaults & settings"
+              aria-label="Themes, defaults and settings"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -650,29 +704,29 @@ export default function App() {
               type="button"
               onClick={() => setInfoOpen(true)}
               className="w-9 h-9 rounded-full border border-[#C6C1B5] bg-white hover:border-[#1C1C1A] flex items-center justify-center text-[#1C1C1A] transition-colors cursor-pointer"
-              title="Schema & methodology guide"
-              aria-label="Schema and methodology guide"
+              title="Simple guide to all modules"
+              aria-label="Simple guide to all modules"
             >
               <Info className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        {/* Sub-Toolbar: Active Module Context + Dataset Counters + Searchable Region / Store Filter */}
+        {/* Sub-Toolbar: Module Title | Centered Enlarged Region & Store Filters | Active Default Chip */}
         <div className="px-5 sm:px-8 pt-5 pb-3 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="text-lg font-semibold text-[#1C1C1A]">
+          <div className="grid grid-cols-1 xl:grid-cols-[1fr_auto_1fr] items-center gap-3.5">
+            <div className="text-lg font-semibold text-[#1C1C1A] truncate">
               {MODULE_TITLES[activeModule]}
             </div>
 
-            {/* Searchable Global Region, Store & Date Range Filter */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="inline-flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-[#1C1C1A] shrink-0" />
+            {/* Centered & Enlarged Searchable Global Region and Store Filter */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <div className="inline-flex items-center gap-2">
+                <MapPin className="w-5 h-5 text-[#0F766E] shrink-0" />
                 <SearchableSelect
                   id="global-region-select"
                   ariaLabel="Set Region"
-                  variant="pill"
+                  variant="pill-lg"
                   disabled={!hasData}
                   value={region}
                   onChange={(nextReg) => {
@@ -684,27 +738,50 @@ export default function App() {
                     ...(overview?.regions || []).map((r) => ({ value: r, label: r })),
                   ]}
                   searchPlaceholder="Search region…"
-                  className="border-[#1C1C1A] font-medium min-w-[165px]"
+                  className="border-[#1C1C1A] min-w-[215px] sm:min-w-[235px]"
                 />
               </div>
 
               {hasData && visibleStores.length > 0 && (
-                <SearchableSelect
-                  ariaLabel="Filter by Store"
-                  variant="pill"
-                  value={store}
-                  onChange={(nextStore) => setStore(nextStore)}
-                  options={[
-                    { value: 'ALL', label: `All Stores (${visibleStores.length})` },
-                    ...visibleStores.map((st) => ({
-                      value: st.storeKey,
-                      label: `${st.storeName} (${st.storeCode})`,
-                      hint: st.region,
-                    })),
-                  ]}
-                  searchPlaceholder="Type store name or code…"
-                  className="min-w-[210px] max-w-[280px]"
-                />
+                <div className="inline-flex items-center gap-2">
+                  <Store className="w-5 h-5 text-[#0F766E] shrink-0" />
+                  <SearchableSelect
+                    ariaLabel="Filter by Store"
+                    variant="pill-lg"
+                    value={store}
+                    onChange={(nextStore) => setStore(nextStore)}
+                    options={[
+                      { value: 'ALL', label: `All Stores (${visibleStores.length})` },
+                      ...visibleStores.map((st) => ({
+                        value: st.storeKey,
+                        label: `${st.storeName} (${st.storeCode})`,
+                        hint: st.region,
+                      })),
+                    ]}
+                    searchPlaceholder="Type store name or code…"
+                    className="border-[#1C1C1A] min-w-[260px] sm:min-w-[310px] max-w-[360px]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Right balance column showing saved Category / Sub-Category default when set */}
+            <div className="hidden xl:flex justify-end min-w-0">
+              {(settings.defaultCategory !== 'ALL' || settings.defaultSubCategory !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#FAF9F5] border border-[#C6C1B5] text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors max-w-[260px] cursor-pointer"
+                  title="Saved default Category / Sub-Category — click to change in Settings"
+                >
+                  <span className="text-[#5E5C56] shrink-0">Default:</span>
+                  <span className="truncate font-semibold">
+                    {settings.defaultCategory !== 'ALL' ? settings.defaultCategory : 'All'}
+                    {settings.defaultSubCategory !== 'ALL'
+                      ? ` / ${settings.defaultSubCategory}`
+                      : ''}
+                  </span>
+                </button>
               )}
             </div>
           </div>
@@ -847,6 +924,8 @@ export default function App() {
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
             />
           )}
 
@@ -858,6 +937,8 @@ export default function App() {
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
               onSelectProduct={handleInspectProduct}
             />
           )}
@@ -909,6 +990,8 @@ export default function App() {
               defaultBottomN={settings.defaultBottomN}
               initialTopN={focusedTopN}
               currencySymbol={settings.currencySymbol}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
               onScopeChange={(nextReg, nextStore) => {
                 setRegion(nextReg);
                 setStore(nextStore);
@@ -936,6 +1019,8 @@ export default function App() {
               endDate={endDate}
               settings={settings}
               currencySymbol={settings.currencySymbol}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
             />
           )}
 
@@ -948,6 +1033,8 @@ export default function App() {
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
             />
           )}
 
@@ -960,6 +1047,8 @@ export default function App() {
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
             />
           )}
 
@@ -972,6 +1061,8 @@ export default function App() {
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
             />
           )}
 
@@ -987,6 +1078,8 @@ export default function App() {
                 currencySymbol={settings.currencySymbol}
                 isActive={activeModule === 'stock-transfer'}
                 resetNonce={resetNonce}
+                defaultCategory={settings.defaultCategory}
+                defaultSubCategory={settings.defaultSubCategory}
                 onNavigate={(m) => setActiveModule(m)}
               />
             </div>
@@ -998,7 +1091,12 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
+        overview={overview}
         onChange={setSettings}
+        onApplyDefaults={({ region: nextReg, store: nextStore }) => {
+          setRegion(nextReg);
+          setStore(nextStore);
+        }}
         onClose={() => setSettingsOpen(false)}
       />
       {canEdit && (
@@ -1014,18 +1112,6 @@ export default function App() {
         <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} />
       )}
       <InfoModal open={infoOpen} onClose={() => setInfoOpen(false)} />
-      <TechSpecsModal open={techSpecsOpen} onClose={() => setTechSpecsOpen(false)} />
-
-      {/* Mobile / Tablet Bottom-Left Corner Trigger */}
-      <button
-        type="button"
-        onClick={() => setTechSpecsOpen(true)}
-        className="lg:hidden fixed bottom-4 left-4 z-30 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white border border-[#1C1C1A] text-xs font-semibold text-[#1C1C1A] shadow-md hover:bg-[#EFECE5] transition-colors whitespace-nowrap cursor-pointer"
-        aria-label="Open Tech Stack, APIs, Costs and Formulas"
-      >
-        <FileCode2 className="w-3.5 h-3.5 shrink-0" />
-        <span>Tech, APIs & Formulas</span>
-      </button>
 
       {/* Bottom-Right Developer Watermark across all pages */}
       <div

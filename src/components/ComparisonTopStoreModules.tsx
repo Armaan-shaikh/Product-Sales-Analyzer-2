@@ -520,6 +520,8 @@ interface TopOfStoreModuleProps {
   defaultBottomN: number;
   initialTopN?: { count: number; nonce: number } | null;
   currencySymbol: string;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
   onScopeChange: (nextRegion: string, nextStore: string) => void;
   onSelectProduct: (productId: string) => void;
 }
@@ -534,11 +536,18 @@ export function TopOfStoreModule({
   defaultBottomN,
   initialTopN,
   currencySymbol,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
   onScopeChange,
   onSelectProduct,
 }: TopOfStoreModuleProps) {
-  const [category, setCategory] = useState('ALL');
-  const [subCategory, setSubCategory] = useState('ALL');
+  const [category, setCategory] = useState(defaultCategory);
+  const [subCategory, setSubCategory] = useState(defaultSubCategory);
+
+  useEffect(() => {
+    setCategory(defaultCategory || 'ALL');
+    setSubCategory(defaultSubCategory || 'ALL');
+  }, [defaultCategory, defaultSubCategory]);
   const [topN, setTopN] = useState(() =>
     initialTopN ? Math.min(100, Math.max(10, initialTopN.count)) : defaultTopN,
   );

@@ -17,7 +17,7 @@ interface SearchableSelectProps {
   disabled?: boolean;
   ariaLabel?: string;
   id?: string;
-  variant?: 'default' | 'compact' | 'pill';
+  variant?: 'default' | 'compact' | 'pill' | 'pill-lg';
   className?: string;
 }
 
@@ -125,11 +125,13 @@ export function SearchableSelect({
   };
 
   const buttonSizeClasses =
-    variant === 'pill'
-      ? 'px-3 py-1.5 text-xs rounded-full bg-white border border-[#C6C1B5]'
-      : variant === 'compact'
-        ? 'px-2.5 py-1.5 text-xs rounded-lg bg-[#FAF9F5] border border-[#C6C1B5]'
-        : 'px-3 py-2 text-xs sm:text-sm rounded-lg bg-white border border-[#C6C1B5]';
+    variant === 'pill-lg'
+      ? 'px-4 py-2.5 text-sm font-semibold rounded-full bg-white border border-[#C6C1B5] shadow-sm'
+      : variant === 'pill'
+        ? 'px-3 py-1.5 text-xs rounded-full bg-white border border-[#C6C1B5]'
+        : variant === 'compact'
+          ? 'px-2.5 py-1.5 text-xs rounded-lg bg-[#FAF9F5] border border-[#C6C1B5]'
+          : 'px-3 py-2 text-xs sm:text-sm rounded-lg bg-white border border-[#C6C1B5]';
 
   return (
     <>
@@ -150,7 +152,7 @@ export function SearchableSelect({
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#5E5C56] shrink-0 transition-transform ${
+          className={`${variant === 'pill-lg' ? 'w-4 h-4' : 'w-3.5 h-3.5'} text-[#5E5C56] shrink-0 transition-transform ${
             open ? 'rotate-180' : ''
           }`}
         />

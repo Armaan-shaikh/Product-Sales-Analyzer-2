@@ -355,6 +355,8 @@ export function DataChecksModule({
   endDate,
   settings,
   currencySymbol,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
 }: {
   overview: WorkspaceOverview;
   region: string;
@@ -363,9 +365,16 @@ export function DataChecksModule({
   endDate: string;
   settings: AnalysisSettings;
   currencySymbol: string;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
 }) {
-  const [category, setCategory] = useState('ALL');
-  const [subCategory, setSubCategory] = useState('ALL');
+  const [category, setCategory] = useState(defaultCategory);
+  const [subCategory, setSubCategory] = useState(defaultSubCategory);
+
+  useEffect(() => {
+    setCategory(defaultCategory || 'ALL');
+    setSubCategory(defaultSubCategory || 'ALL');
+  }, [defaultCategory, defaultSubCategory]);
   const [data, setData] = useState<DataChecksResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedSection, setSelectedSection] = useState<string | null>(null);

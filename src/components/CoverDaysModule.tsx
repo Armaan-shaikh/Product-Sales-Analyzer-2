@@ -42,6 +42,8 @@ interface CoverDaysModuleProps {
   endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
 }
 
 const COVER_DAY_PRESETS = [7, 15, 30, 45, 60, 90] as const;
@@ -60,6 +62,8 @@ export function CoverDaysModule({
   endDate,
   currencySymbol,
   initialProductId,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
 }: CoverDaysModuleProps) {
   const storesInRegion = useMemo(() => {
     const list =
@@ -153,6 +157,8 @@ export function CoverDaysModule({
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.products.filter((p) => {
+      if (defaultCategory !== 'ALL' && p.category !== defaultCategory) return false;
+      if (defaultSubCategory !== 'ALL' && p.subCategory !== defaultSubCategory) return false;
       if (trendFilter !== 'ALL' && p.trend !== trendFilter) return false;
       if (!q) return true;
       return (
@@ -162,7 +168,7 @@ export function CoverDaysModule({
         p.brand.toLowerCase().includes(q)
       );
     });
-  }, [data, search, trendFilter]);
+  }, [data, search, trendFilter, defaultCategory, defaultSubCategory]);
 
   const selected = data?.selectedProduct || null;
 

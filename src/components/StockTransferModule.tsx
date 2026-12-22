@@ -7,18 +7,22 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   Clock,
   Database,
   FileSpreadsheet,
   Loader2,
   PackageCheck,
   PackageX,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   Store,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -31,7 +35,9 @@ import {
 } from 'recharts';
 import type {
   ModuleId,
+  ReviewedStockItem,
   StockAlertStatus,
+  StockCoverRow,
   StockIngestJob,
   StockTransferResponse,
   WorkspaceOverview,
@@ -59,6 +65,8 @@ interface StockTransferModuleProps {
   currencySymbol: string;
   isActive: boolean;
   resetNonce: number;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
   onNavigate: (mod: ModuleId) => void;
 }
 
@@ -69,13 +77,18 @@ const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024;
 const COVER_PRESETS = [7, 15, 30, 45, 60, 90];
 const URGENT_PRESETS = [3, 5, 7, 10, 14];
 
-type ActiveViewTab = 'alerts' | 'transfers' | 'stores' | 'dead-stock';
+type ActiveViewTab = 'alerts' | 'reviewed' | 'transfers' | 'stores' | 'dead-stock';
 type DeadStockFilterMode =
   | 'ALL'
   | 'ZERO_OPENING_AND_CLOSING'
   | 'NEGATIVE_ONLY_NO_STOCK'
   | 'HAD_PIO_SALES'
   | 'ZERO_PIO_SALES';
+type ReviewedStatusFilter = 'ALL' | 'IMMEDIATE_TRANSFER' | 'NEEDS_ATTENTION';
+type ReviewModalState =
+  | { mode: 'create'; row: StockCoverRow }
+  | { mode: 'edit'; item: ReviewedStockItem }
+  | null;
 
 interface UploadProgressState {
   fileName: string;
@@ -83,6 +96,18 @@ interface UploadProgressState {
   sentBytes: number;
   pct: number;
   stage: string;
+}
+
+function formatReviewTimestamp(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export function StockTransferModule({
@@ -95,6 +120,8 @@ export function StockTransferModule({
   currencySymbol,
   isActive,
   resetNonce,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
   onNavigate,
 }: StockTransferModuleProps) {
   const defaultReportDate = useMemo(
@@ -107,8 +134,13 @@ export function StockTransferModule({
   const [customDaysInput, setCustomDaysInput] = useState<string>('30');
   const [urgentDays, setUrgentDays] = useState<number>(7);
   const [localStoreFilter, setLocalStoreFilter] = useState<string>('ALL');
-  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [subCategoryFilter, setSubCategoryFilter] = useState<string>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<string>(defaultCategory);
+  const [subCategoryFilter, setSubCategoryFilter] = useState<string>(defaultSubCategory);
+
+  useEffect(() => {
+    setCategoryFilter(defaultCategory || 'ALL');
+    setSubCategoryFilter(defaultSubCategory || 'ALL');
+  }, [defaultCategory, defaultSubCategory]);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
@@ -130,6 +162,16 @@ export function StockTransferModule({
   const [loadingSample, setLoadingSample] = useState<boolean>(false);
   const [updatingDate, setUpdatingDate] = useState<boolean>(false);
   const [clearing, setClearing] = useState<boolean>(false);
+
+  const [reviewModal, setReviewModal] = useState<ReviewModalState>(null);
+  const [remarkInput, setRemarkInput] = useState<string>('');
+  const [remarkError, setRemarkError] = useState<string | null>(null);
+  const [savingReview, setSavingReview] = useState<boolean>(false);
+  const [unmarkingKey, setUnmarkingKey] = useState<string | null>(null);
+  const [reviewedSearch, setReviewedSearch] = useState<string>('');
+  const [reviewedStatusFilter, setReviewedStatusFilter] = useState<ReviewedStatusFilter>('ALL');
+  const [clearingReviews, setClearingReviews] = useState<boolean>(false);
+  const [confirmClearReviews, setConfirmClearReviews] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastFetchedSignatureRef = useRef<string>('');
@@ -566,6 +608,187 @@ export function StockTransferModule({
       return true;
     });
   }, [data?.deadStock, deadStockFilter, deadStockSearch]);
+
+  const reviewedStats = useMemo(() => {
+    const list = data?.reviewedItems ?? [];
+    let immediate = 0;
+    let attention = 0;
+    for (const item of list) {
+      if (item.originalStatus === 'IMMEDIATE_TRANSFER') immediate += 1;
+      else if (item.originalStatus === 'NEEDS_ATTENTION') attention += 1;
+    }
+    return { total: list.length, immediate, attention };
+  }, [data?.reviewedItems]);
+
+  const filteredReviewedItems = useMemo(() => {
+    const list = data?.reviewedItems ?? [];
+    const q = reviewedSearch.trim().toLowerCase();
+    return list.filter((item) => {
+      if (reviewedStatusFilter !== 'ALL' && item.originalStatus !== reviewedStatusFilter) {
+        return false;
+      }
+      if (q) {
+        return (
+          item.productName.toLowerCase().includes(q) ||
+          item.productId.toLowerCase().includes(q) ||
+          item.storeName.toLowerCase().includes(q) ||
+          item.storeId.toLowerCase().includes(q) ||
+          item.region.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
+          item.subCategory.toLowerCase().includes(q) ||
+          item.barcode.toLowerCase().includes(q) ||
+          item.remark.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data?.reviewedItems, reviewedStatusFilter, reviewedSearch]);
+
+  const openCreateReviewModal = (row: StockCoverRow) => {
+    setReviewModal({ mode: 'create', row });
+    setRemarkInput('');
+    setRemarkError(null);
+  };
+
+  const openEditReviewModal = (item: ReviewedStockItem) => {
+    setReviewModal({ mode: 'edit', item });
+    setRemarkInput(item.remark);
+    setRemarkError(null);
+  };
+
+  const closeReviewModal = useCallback(() => {
+    if (savingReview) return;
+    setReviewModal(null);
+    setRemarkInput('');
+    setRemarkError(null);
+  }, [savingReview]);
+
+  useEffect(() => {
+    if (!reviewModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeReviewModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [reviewModal, closeReviewModal]);
+
+  const handleSaveReview = async () => {
+    if (!reviewModal) return;
+    const trimmed = remarkInput.trim();
+    if (!trimmed) {
+      setRemarkError('A remark is mandatory. Please enter a reason before saving to Reviewed Stock.');
+      return;
+    }
+    if (trimmed.length > 1000) {
+      setRemarkError('Remark must be 1,000 characters or fewer.');
+      return;
+    }
+    setSavingReview(true);
+    setRemarkError(null);
+    try {
+      if (reviewModal.mode === 'create') {
+        const { row } = reviewModal;
+        await apiJson<{ item: ReviewedStockItem }>('/api/stock/review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            storeKey: row.storeKey,
+            productId: row.productId,
+            remark: trimmed,
+            fallback: {
+              rowKey: row.rowKey,
+              storeKey: row.storeKey,
+              storeId: row.storeId,
+              storeName: row.storeName,
+              sourceType: row.sourceType,
+              region: row.region,
+              productId: row.productId,
+              productName: row.productName,
+              category: row.category,
+              subCategory: row.subCategory,
+              unit: row.unit,
+              barcode: row.barcode,
+              originalStatus:
+                row.status === 'IMMEDIATE_TRANSFER' || row.status === 'NEEDS_ATTENTION'
+                  ? row.status
+                  : 'IMMEDIATE_TRANSFER',
+              stockOpening: row.stockOpening,
+              stockClosing: row.stockClosing,
+              currentCoverDays: row.currentCoverDays,
+              targetCoverQty: row.targetCoverQty,
+              shortageQty: row.shortageQty,
+              surplusQty: row.surplusQty,
+              shortageCost: row.shortageCost,
+              actionLabel: row.actionLabel,
+            },
+          }),
+        });
+      } else {
+        await apiJson<{ item: ReviewedStockItem }>('/api/stock/review', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reviewKey: reviewModal.item.reviewKey,
+            remark: trimmed,
+          }),
+        });
+      }
+      setReviewModal(null);
+      setRemarkInput('');
+      setRemarkError(null);
+      lastFetchedSignatureRef.current = '';
+      await fetchAnalysis(true);
+    } catch (err) {
+      setRemarkError(
+        err instanceof Error ? err.message : 'Unable to save review remark. Please try again.',
+      );
+    } finally {
+      setSavingReview(false);
+    }
+  };
+
+  const handleUnmarkReview = async (reviewKey: string) => {
+    setUnmarkingKey(reviewKey);
+    setError(null);
+    try {
+      await apiJson<{ removed: boolean }>('/api/stock/review', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewKey }),
+      });
+      lastFetchedSignatureRef.current = '';
+      await fetchAnalysis(true);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to move item back to active stock flags.',
+      );
+    } finally {
+      setUnmarkingKey(null);
+    }
+  };
+
+  const handleClearAllReviews = async () => {
+    if (!confirmClearReviews) {
+      setConfirmClearReviews(true);
+      return;
+    }
+    setClearingReviews(true);
+    setError(null);
+    try {
+      await apiJson<{ clearedCount: number }>('/api/stock/reviews', {
+        method: 'DELETE',
+      });
+      setConfirmClearReviews(false);
+      lastFetchedSignatureRef.current = '';
+      await fetchAnalysis(true);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to clear reviewed stock entries.',
+      );
+    } finally {
+      setClearingReviews(false);
+    }
+  };
 
   const statusMeta = (
     status: StockAlertStatus,
@@ -1227,6 +1450,18 @@ export function StockTransferModule({
                 <span className="font-mono font-semibold">
                   {formatCurrency(data.summary.totalShortageCost, currencySymbol)}
                 </span>
+                {data.summary.reviewedCount > 0 && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('reviewed')}
+                      className="font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                    >
+                      {formatNumber(data.summary.reviewedCount)} moved to Reviewed Stock
+                    </button>
+                  </>
+                )}
               </p>
             </div>
 
@@ -1301,6 +1536,30 @@ export function StockTransferModule({
                     ({formatNumber(data.summary.immediateTransferCount)} RED)
                   </span>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmClearReviews(false);
+                  setActiveTab('reviewed');
+                }}
+                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                  activeTab === 'reviewed'
+                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
+                }`}
+              >
+                Reviewed Stock
+                <span
+                  className={`ml-2 font-mono text-xs ${
+                    data.summary.reviewedCount > 0
+                      ? 'font-semibold text-[#0F766E]'
+                      : 'text-[#5E5C56]'
+                  }`}
+                >
+                  ({formatNumber(data.summary.reviewedCount)})
+                </span>
               </button>
 
               <button
@@ -1385,6 +1644,24 @@ export function StockTransferModule({
                     }}
                   />
                 </>
+              )}
+              {activeTab === 'reviewed' && (
+                <ExportXlsxButton
+                  list="stock-reviewed"
+                  region={region}
+                  store={effectiveStore}
+                  startDate={startDate}
+                  endDate={endDate}
+                  label="Export Reviewed (.xlsx)"
+                  extraParams={{
+                    category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+                    subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
+                    coverDays,
+                    urgentDays,
+                    status: reviewedStatusFilter !== 'ALL' ? reviewedStatusFilter : undefined,
+                    search: reviewedSearch.trim() || debouncedSearch || undefined,
+                  }}
+                />
               )}
               {activeTab === 'transfers' && (
                 <ExportXlsxButton
@@ -1513,12 +1790,15 @@ export function StockTransferModule({
                         <th className="py-2.5 px-3 text-right">Target ({coverDays}d)</th>
                         <th className="py-2.5 px-3 text-right">Gap / Surplus</th>
                         <th className="py-2.5 px-3">Internal Transfer Action</th>
+                        {canEdit && <th className="py-2.5 px-3 text-right">Review</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#ECEAE2] text-xs">
                       {data.items.map((row) => {
                         const meta = statusMeta(row.status);
                         const isRed = row.status === 'IMMEDIATE_TRANSFER';
+                        const isFlagged =
+                          row.status === 'IMMEDIATE_TRANSFER' || row.status === 'NEEDS_ATTENTION';
                         return (
                           <tr key={row.rowKey} className={`${meta.rowClass} transition-colors`}>
                             <td className="py-3 px-3 align-top whitespace-nowrap">
@@ -1651,6 +1931,24 @@ export function StockTransferModule({
                                 {row.reason}
                               </p>
                             </td>
+
+                            {canEdit && (
+                              <td className="py-3 px-3 align-top text-right whitespace-nowrap">
+                                {isFlagged ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCreateReviewModal(row)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-[#0F766E]/40 bg-white text-[#0F766E] hover:bg-[#0F766E] hover:text-white hover:border-[#0F766E] transition-colors cursor-pointer"
+                                    title="Mark as Review Done with a mandatory remark and move out of Immediate Transfer"
+                                  >
+                                    <ClipboardCheck className="w-3.5 h-3.5" />
+                                    <span>Review Done</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[#8A877F]">—</span>
+                                )}
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -1667,6 +1965,281 @@ export function StockTransferModule({
                     highest urgency first).
                   </span>
                   <span className="font-mono">Use Export (.xlsx) to download up to 20,000 rows</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB: REVIEWED STOCK (SEPARATE FROM IMMEDIATE TRANSFER) */}
+          {activeTab === 'reviewed' && (
+            <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-[#ECEAE2] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-[#1C1C1A] flex items-center gap-2">
+                    <ClipboardCheck className="w-4 h-4 text-[#0F766E]" />
+                    <span>Reviewed Stock ({formatNumber(data.summary.reviewedCount)})</span>
+                  </h3>
+                  <p className="text-xs text-[#5E5C56] mt-0.5">
+                    Flagged items marked <strong className="text-[#1C1C1A]">Review Done</strong>{' '}
+                    with a mandatory remark. They are kept here separately and excluded from{' '}
+                    <strong className="text-[#B91C1C]">Immediate Transfer</strong>, active risk
+                    counts, and suggested transfer plans.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canEdit && data.reviewedItems.length > 0 && (
+                    confirmClearReviews ? (
+                      <div className="inline-flex items-center gap-1.5 bg-[#FEF2F2] border border-[#B91C1C]/35 rounded-md px-2.5 py-1">
+                        <span className="text-[11px] font-medium text-[#B91C1C]">
+                          Move all back?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={clearingReviews}
+                          onClick={() => void handleClearAllReviews()}
+                          className="text-[11px] font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] px-2 py-0.5 rounded cursor-pointer disabled:opacity-60"
+                        >
+                          {clearingReviews ? 'Clearing…' : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={clearingReviews}
+                          onClick={() => setConfirmClearReviews(false)}
+                          className="text-[11px] font-medium text-[#5E5C56] hover:text-[#1C1C1A] px-1 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleClearAllReviews()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDD9CE] bg-white text-[#5E5C56] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Clear All</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {debouncedSearch.trim() !== '' && (
+                <div className="px-4 py-2 bg-[#FFFBEB] border-b border-[#F59E0B]/30 text-xs text-[#92400E] flex items-center justify-between gap-2">
+                  <span>
+                    Filtered by Flagged Stock search query:{' '}
+                    <strong className="font-mono">{debouncedSearch}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      setDebouncedSearch('');
+                    }}
+                    className="font-semibold underline hover:text-[#78350F] cursor-pointer"
+                  >
+                    Clear search
+                  </button>
+                </div>
+              )}
+
+              <div className="p-4 border-b border-[#ECEAE2] bg-[#FAF9F5]/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `All Reviewed (${formatNumber(reviewedStats.total)})` },
+                      {
+                        id: 'IMMEDIATE_TRANSFER',
+                        label: `Was Immediate (${formatNumber(reviewedStats.immediate)})`,
+                      },
+                      {
+                        id: 'NEEDS_ATTENTION',
+                        label: `Was Needs Attention (${formatNumber(reviewedStats.attention)})`,
+                      },
+                    ] as Array<{ id: ReviewedStatusFilter; label: string }>
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => setReviewedStatusFilter(btn.id)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                        reviewedStatusFilter === btn.id
+                          ? 'bg-[#1C1C1A] text-[#F6F5F0] border-[#1C1C1A]'
+                          : 'bg-white text-[#5E5C56] border-[#DDD9CE] hover:border-[#1C1C1A] hover:text-[#1C1C1A]'
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full lg:w-80">
+                  <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={reviewedSearch}
+                    onChange={(e) => setReviewedSearch(e.target.value)}
+                    placeholder="Search store, product, or remark…"
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#C6C1B5] rounded-lg text-[#1C1C1A] focus:outline-none focus:border-[#1C1C1A]"
+                  />
+                </div>
+              </div>
+
+              {filteredReviewedItems.length === 0 ? (
+                <div className="p-12 text-center space-y-2">
+                  <ClipboardCheck className="w-7 h-7 text-[#0F766E] mx-auto" />
+                  <p className="text-sm font-medium text-[#1C1C1A]">
+                    {data.reviewedItems.length === 0
+                      ? 'No stock items have been marked as Review Done yet.'
+                      : 'No reviewed stock items match your filter or search.'}
+                  </p>
+                  <p className="text-xs text-[#5E5C56]">
+                    {data.reviewedItems.length === 0
+                      ? 'Open Flagged Stock & Cover Check and click Review Done on any flagged row to enter a mandatory remark and move it here.'
+                      : 'Clear the search or switch the original-flag filter to view all reviewed items.'}
+                  </p>
+                </div>
+              ) : (
+                <div className={`overflow-x-auto transition-opacity ${refreshing ? 'opacity-70' : 'opacity-100'}`}>
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+                        <th className="py-2.5 px-3">Original Flag</th>
+                        <th className="py-2.5 px-3">Store / Source</th>
+                        <th className="py-2.5 px-3">Product</th>
+                        <th className="py-2.5 px-3 text-right">Stock &amp; Cover</th>
+                        <th className="py-2.5 px-3 min-w-[260px]">Remark</th>
+                        <th className="py-2.5 px-3 whitespace-nowrap">Reviewed</th>
+                        {canEdit && <th className="py-2.5 px-3 text-right">Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECEAE2] text-xs">
+                      {filteredReviewedItems.map((item) => {
+                        const wasImmediate = item.originalStatus === 'IMMEDIATE_TRANSFER';
+                        const isBusy = unmarkingKey === item.reviewKey;
+                        const wasEdited = item.updatedAt && item.updatedAt !== item.reviewedAt;
+                        return (
+                          <tr
+                            key={item.reviewKey}
+                            className="bg-white hover:bg-[#FAF9F5] transition-colors"
+                          >
+                            <td className="py-3 px-3 align-top whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    wasImmediate ? 'bg-[#B91C1C]' : 'bg-[#B45309]'
+                                  }`}
+                                />
+                                <span
+                                  className={`text-[11px] font-semibold tracking-wide ${
+                                    wasImmediate ? 'text-[#B91C1C]' : 'text-[#B45309]'
+                                  }`}
+                                >
+                                  {wasImmediate ? 'WAS IMMEDIATE' : 'WAS ATTENTION'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono font-semibold text-[#0F766E] mt-1 pl-3.5">
+                                REVIEW DONE
+                              </div>
+                              {!item.inCurrentSnapshot && (
+                                <div className="text-[10px] font-mono text-[#8A877F] mt-0.5 pl-3.5">
+                                  Not in current snapshot
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 align-top">
+                              <div className="font-semibold text-[#1C1C1A]">{item.storeName}</div>
+                              <div className="text-[11px] text-[#5E5C56] font-mono">
+                                {item.region} · {item.sourceType} #{item.storeId}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top max-w-[230px]">
+                              <div
+                                className="font-semibold text-[#1C1C1A] truncate"
+                                title={item.productName}
+                              >
+                                {item.productName}
+                              </div>
+                              <div className="text-[11px] text-[#5E5C56] font-mono truncate">
+                                ID {item.productId} · {item.category}
+                                {item.subCategory && item.subCategory !== 'Uncategorized'
+                                  ? ` / ${item.subCategory}`
+                                  : ''}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="font-semibold text-[#1C1C1A]">
+                                {formatQuantity(item.stockClosing, item.unit)}
+                              </div>
+                              <div className="text-[11px] text-[#5E5C56]">
+                                {item.currentCoverDays !== null
+                                  ? `${item.currentCoverDays.toFixed(1)}d cover`
+                                  : '— cover'}
+                                {item.shortageQty > 0
+                                  ? ` · -${formatQuantity(item.shortageQty, item.unit)}`
+                                  : ''}
+                              </div>
+                              {item.shortageCost > 0 && (
+                                <div className="text-[10px] text-[#8A877F]">
+                                  {formatCurrency(item.shortageCost, currencySymbol)} gap
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 align-top max-w-[360px]">
+                              <div className="bg-[#FAF9F5] border border-[#E5E2D9] rounded-lg px-3 py-2 text-xs text-[#1C1C1A] whitespace-pre-wrap break-words leading-relaxed">
+                                {item.remark}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top whitespace-nowrap text-[11px] text-[#5E5C56] font-mono">
+                              <div>{formatReviewTimestamp(item.reviewedAt)}</div>
+                              {wasEdited && (
+                                <div className="text-[10px] text-[#8A877F] mt-0.5">
+                                  Edited {formatReviewTimestamp(item.updatedAt)}
+                                </div>
+                              )}
+                            </td>
+
+                            {canEdit && (
+                              <td className="py-3 px-3 align-top text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => openEditReviewModal(item)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-[#C6C1B5] bg-white text-[#1C1C1A] hover:border-[#1C1C1A] hover:bg-[#FAF9F5] transition-colors cursor-pointer disabled:opacity-50"
+                                    title="Edit review remark"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleUnmarkReview(item.reviewKey)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-[#DDD9CE] bg-white text-[#5E5C56] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 transition-colors cursor-pointer disabled:opacity-50"
+                                    title="Move back to active flagged stock"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <RotateCcw className="w-3 h-3" />
+                                    )}
+                                    <span>Move Back</span>
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </section>
@@ -2249,6 +2822,176 @@ export function StockTransferModule({
             void fetchAnalysis(true);
           }}
         />
+      )}
+
+      {/* Mandatory Remark Modal for Review Done / Edit Remark */}
+      {reviewModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1C1C1A]/45 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="review-modal-title"
+          onClick={closeReviewModal}
+        >
+          <div
+            className="w-full max-w-lg bg-white border border-[#DDD9CE] rounded-xl shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[#ECEAE2] flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="review-modal-title"
+                  className="font-display text-base font-semibold text-[#1C1C1A] flex items-center gap-2"
+                >
+                  <ClipboardCheck className="w-4 h-4 text-[#0F766E]" />
+                  <span>
+                    {reviewModal.mode === 'create'
+                      ? 'Mark as Review Done'
+                      : 'Edit Review Remark'}
+                  </span>
+                </h3>
+                <p className="text-xs text-[#5E5C56] mt-0.5">
+                  {reviewModal.mode === 'create'
+                    ? 'Enter a mandatory remark to move this item out of Immediate Transfer and into Reviewed Stock.'
+                    : 'Update the remark saved with this reviewed stock item. Remarks cannot be left blank.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingReview}
+                onClick={closeReviewModal}
+                aria-label="Close modal"
+                className="p-1 rounded-md text-[#5E5C56] hover:text-[#1C1C1A] hover:bg-[#FAF9F5] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Item context summary */}
+              {(() => {
+                const ctx =
+                  reviewModal.mode === 'create'
+                    ? {
+                        productName: reviewModal.row.productName,
+                        productId: reviewModal.row.productId,
+                        storeName: reviewModal.row.storeName,
+                        region: reviewModal.row.region,
+                        status: reviewModal.row.status,
+                        stockClosing: reviewModal.row.stockClosing,
+                        unit: reviewModal.row.unit,
+                        currentCoverDays: reviewModal.row.currentCoverDays,
+                      }
+                    : {
+                        productName: reviewModal.item.productName,
+                        productId: reviewModal.item.productId,
+                        storeName: reviewModal.item.storeName,
+                        region: reviewModal.item.region,
+                        status: reviewModal.item.originalStatus,
+                        stockClosing: reviewModal.item.stockClosing,
+                        unit: reviewModal.item.unit,
+                        currentCoverDays: reviewModal.item.currentCoverDays,
+                      };
+                const isRed = ctx.status === 'IMMEDIATE_TRANSFER';
+                return (
+                  <div className="bg-[#FAF9F5] border border-[#E5E2D9] rounded-lg p-3 space-y-1.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-[#1C1C1A]">{ctx.productName}</span>
+                      <span
+                        className={`font-mono text-[10px] font-bold shrink-0 ${
+                          isRed ? 'text-[#B91C1C]' : 'text-[#B45309]'
+                        }`}
+                      >
+                        {isRed ? 'IMMEDIATE TRANSFER' : 'NEEDS ATTENTION'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#5E5C56] font-mono">
+                      {ctx.storeName} ({ctx.region}) · ID {ctx.productId} · Stock{' '}
+                      {formatQuantity(ctx.stockClosing, ctx.unit)} ·{' '}
+                      {ctx.currentCoverDays !== null
+                        ? `${ctx.currentCoverDays.toFixed(1)}d cover`
+                        : '— cover'}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Mandatory remark input */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="review-remark-input"
+                    className="text-xs font-semibold text-[#1C1C1A]"
+                  >
+                    Remark <span className="text-[#B91C1C]">*</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-[#8A877F] tabular-nums">
+                    {remarkInput.length} / 1000
+                  </span>
+                </div>
+                <textarea
+                  id="review-remark-input"
+                  autoFocus
+                  rows={4}
+                  maxLength={1000}
+                  value={remarkInput}
+                  onChange={(e) => {
+                    setRemarkInput(e.target.value);
+                    if (remarkError && e.target.value.trim()) {
+                      setRemarkError(null);
+                    }
+                  }}
+                  placeholder="Example: Stock already dispatched via DC truck #14, or verified store shelf count — no transfer needed."
+                  className={`w-full px-3 py-2 text-xs rounded-lg border bg-white text-[#1C1C1A] placeholder:text-[#8A877F] focus:outline-none resize-y ${
+                    remarkError
+                      ? 'border-[#B91C1C] focus:border-[#B91C1C]'
+                      : 'border-[#C6C1B5] focus:border-[#1C1C1A]'
+                  }`}
+                />
+                {remarkError ? (
+                  <p className="text-xs text-[#B91C1C] font-medium">{remarkError}</p>
+                ) : (
+                  <p className="text-[11px] text-[#5E5C56]">
+                    Mandatory — items cannot be saved to Reviewed Stock without a remark.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-[#FAF9F5] border-t border-[#ECEAE2] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingReview}
+                onClick={closeReviewModal}
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#1C1C1A] hover:bg-[#FAF9F5] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!remarkInput.trim() || savingReview}
+                onClick={() => void handleSaveReview()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#0F766E] text-white hover:bg-[#0D625C] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {savingReview ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Saving…</span>
+                  </>
+                ) : (
+                  <>
+                    <ClipboardCheck className="w-3.5 h-3.5" />
+                    <span>
+                      {reviewModal.mode === 'create'
+                        ? 'Save & Move to Reviewed'
+                        : 'Save Remark'}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

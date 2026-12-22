@@ -1126,6 +1126,7 @@ class AnalyticsStore {
     startDate?: string;
     endDate?: string;
     category?: string;
+    subCategory?: string;
     sortBy?: 'revenue' | 'quantity' | 'orders';
     limit?: number;
   }): ProductSalesResponse {
@@ -1141,6 +1142,7 @@ class AnalyticsStore {
       startDate: norm.startDate,
       endDate: norm.endDate,
       category: params.category,
+      subCategory: params.subCategory,
       sortBy: params.sortBy || 'revenue',
       limit: params.limit || 100,
     });

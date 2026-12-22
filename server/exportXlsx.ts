@@ -2461,6 +2461,87 @@ export async function buildListWorkbookBuffer(
       fileBase = `dead-stock-zero-qty-${dateSlug}-${scopeSlug}`;
       break;
     }
+
+    case 'stock-reviewed': {
+      const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
+      const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
+      const data = stockStore.getAnalysis({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        category: params.category,
+        subCategory: params.subCategory,
+        coverDays,
+        urgentDays,
+        search: params.search,
+        limit: 20000,
+      });
+
+      const statusFilter =
+        params.status === 'IMMEDIATE_TRANSFER' || params.status === 'NEEDS_ATTENTION'
+          ? params.status
+          : null;
+      const rows = statusFilter
+        ? data.reviewedItems.filter((item) => item.originalStatus === statusFilter)
+        : data.reviewedItems;
+
+      addSingleListSheet(
+        wb,
+        'Reviewed Stock',
+        [
+          'Original Flag',
+          'Store ID',
+          'Store Name',
+          'Source Type',
+          'Region',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Sub Category',
+          'Unit',
+          'Barcode',
+          'Opening Stock',
+          'Closing / Current Stock',
+          'Cover Days',
+          'Target Cover Qty',
+          'Shortage Qty',
+          'Shortage Cost',
+          'Remark',
+          'Reviewed At',
+          'Updated At',
+          'In Current Snapshot',
+        ],
+        rows.map((item) => [
+          item.originalStatus === 'IMMEDIATE_TRANSFER'
+            ? 'Immediate Transfer (Red)'
+            : 'Needs Attention (Amber)',
+          item.storeId,
+          item.storeName,
+          item.sourceType,
+          item.region,
+          item.productId,
+          item.productName,
+          item.category,
+          item.subCategory,
+          item.unit,
+          item.barcode,
+          item.stockOpening,
+          item.stockClosing,
+          item.currentCoverDays ?? '',
+          item.targetCoverQty,
+          item.shortageQty,
+          item.shortageCost,
+          item.remark,
+          item.reviewedAt,
+          item.updatedAt,
+          item.inCurrentSnapshot ? 'Yes' : 'No',
+        ]),
+      );
+      const dateSlug = data.snapshot?.reportDate || 'snapshot';
+      fileBase = `reviewed-stock-${dateSlug}-${scopeSlug}`;
+      break;
+    }
   }
 
   const rawBuf = await wb.xlsx.writeBuffer();

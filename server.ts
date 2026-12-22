@@ -6,7 +6,6 @@ import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import type { ExportListId } from './src/types/pio.ts';
-import { buildTechSpecsPptxBuffer } from './server/exportPptx.ts';
 import { buildListWorkbookBuffer } from './server/exportXlsx.ts';
 import { cloudflareTunnel, type CloudflareTunnelStatus } from './server/cloudflareTunnel.ts';
 import { quebusterSync } from './server/quebusterSync.ts';
@@ -111,6 +110,7 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'stock-transfer-plan',
   'stock-full-snapshot',
   'stock-dead-stock',
+  'stock-reviewed',
 ]);
 
 const STOCK_EXPORT_LISTS = new Set<string>([
@@ -119,6 +119,7 @@ const STOCK_EXPORT_LISTS = new Set<string>([
   'stock-transfer-plan',
   'stock-full-snapshot',
   'stock-dead-stock',
+  'stock-reviewed',
 ]);
 
 function qStr(val: unknown): string | undefined {
@@ -198,27 +199,62 @@ function getShareInfo(port: number): ShareInfo {
   };
 }
 
+function extractHostname(value: string | string[] | undefined): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw) return '';
+  return raw.split(',')[0].trim().replace(/:\d+$/, '').toLowerCase();
+}
+
+const DEV_PREVIEW_HOST = (() => {
+  if (process.env.NODE_ENV === 'production' || !process.env.K_SERVICE || !process.env.APP_URL) {
+    return null;
+  }
+  try {
+    const hostname = new URL(process.env.APP_URL).hostname.toLowerCase();
+    return hostname.startsWith('ais-dev-') ? hostname : null;
+  } catch {
+    return null;
+  }
+})();
+
 function isHostRequest(req: express.Request): boolean {
-  const remoteAddr = req.socket.remoteAddress || '';
-  const isLoopback =
-    remoteAddr === '127.0.0.1' ||
-    remoteAddr === '::1' ||
-    remoteAddr === '::ffff:127.0.0.1';
-  if (!isLoopback) return false;
-  // Local reverse proxies/tunnels (e.g. tailscale serve, cloudflared, ngrok) connect from
-  // 127.0.0.1 but attach forwarding/identity headers; treat them as remote view-only clients.
+  // Always treat tunnel identity headers (Cloudflare, Tailscale) as remote view-only clients.
   if (
-    req.headers['x-forwarded-for'] ||
-    req.headers['x-forwarded-host'] ||
-    req.headers['x-real-ip'] ||
     req.headers['cf-connecting-ip'] ||
-    req.headers['forwarded'] ||
     req.headers['tailscale-user-login'] ||
     req.headers['tailscale-user-name']
   ) {
     return false;
   }
-  return true;
+
+  const remoteAddr = req.socket.remoteAddress || '';
+  const isLoopback =
+    remoteAddr === '127.0.0.1' ||
+    remoteAddr === '::1' ||
+    remoteAddr === '::ffff:127.0.0.1';
+  const hasForwardingHeaders = Boolean(
+    req.headers['x-forwarded-for'] ||
+      req.headers['x-forwarded-host'] ||
+      req.headers['x-real-ip'] ||
+      req.headers['forwarded'],
+  );
+
+  // Direct local host access (e.g. http://localhost:3000 on the Windows host PC).
+  if (isLoopback && !hasForwardingHeaders) return true;
+
+  // Allow host mode in the AI Studio dev preview (proxied via Cloud Run with ais-dev-* host).
+  // Shared preview links (ais-pre-*), local production hosting (NODE_ENV=production), LAN IPs,
+  // and local tunnels remain strictly view-only.
+  if (DEV_PREVIEW_HOST) {
+    const forwardedHost = extractHostname(req.headers['x-forwarded-host']);
+    const hostHeader = extractHostname(req.headers.host);
+    const effectiveHost = forwardedHost || hostHeader;
+    if (effectiveHost === DEV_PREVIEW_HOST && (!forwardedHost || !hostHeader || forwardedHost === hostHeader || hostHeader === 'localhost' || hostHeader === '127.0.0.1')) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 const requireHost: express.RequestHandler = (req, res, next) => {
@@ -659,6 +695,108 @@ async function startServer() {
     );
   });
 
+  // --- Reviewed Stock Management (Mandatory Remark, Host-Protected) ---
+  app.post('/api/stock/review', requireHost, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const remark = typeof body.remark === 'string' ? body.remark : '';
+    const reviewKey = typeof body.reviewKey === 'string' ? body.reviewKey : undefined;
+    const storeKey = typeof body.storeKey === 'string' ? body.storeKey : undefined;
+    const productId = typeof body.productId === 'string' ? body.productId : undefined;
+    const rawFb =
+      body.fallback && typeof body.fallback === 'object'
+        ? (body.fallback as Record<string, unknown>)
+        : undefined;
+
+    const strOpt = (v: unknown, maxLen = 240): string | undefined =>
+      typeof v === 'string' ? v.trim().slice(0, maxLen) : undefined;
+    const numOpt = (v: unknown): number | undefined => {
+      if (v === null || v === undefined || v === '') return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const statusOpt = (v: unknown): 'IMMEDIATE_TRANSFER' | 'NEEDS_ATTENTION' | undefined =>
+      v === 'IMMEDIATE_TRANSFER' || v === 'NEEDS_ATTENTION' ? v : undefined;
+
+    const fallback = rawFb
+      ? {
+          rowKey: strOpt(rawFb.rowKey, 300),
+          storeKey: strOpt(rawFb.storeKey, 200),
+          storeId: strOpt(rawFb.storeId, 120),
+          storeName: strOpt(rawFb.storeName, 200),
+          sourceType: strOpt(rawFb.sourceType, 80),
+          region: strOpt(rawFb.region, 120),
+          productId: strOpt(rawFb.productId, 120),
+          productName: strOpt(rawFb.productName, 300),
+          category: strOpt(rawFb.category, 160),
+          subCategory: strOpt(rawFb.subCategory, 160),
+          unit: strOpt(rawFb.unit, 60),
+          barcode: strOpt(rawFb.barcode, 120),
+          originalStatus: statusOpt(rawFb.originalStatus),
+          stockOpening: numOpt(rawFb.stockOpening),
+          stockClosing: numOpt(rawFb.stockClosing),
+          currentCoverDays: rawFb.currentCoverDays === null ? null : numOpt(rawFb.currentCoverDays),
+          targetCoverQty: numOpt(rawFb.targetCoverQty),
+          shortageQty: numOpt(rawFb.shortageQty),
+          surplusQty: numOpt(rawFb.surplusQty),
+          shortageCost: numOpt(rawFb.shortageCost),
+          actionLabel: strOpt(rawFb.actionLabel, 240),
+        }
+      : undefined;
+
+    const result = stockStore.markReviewed({
+      reviewKey,
+      storeKey,
+      productId,
+      remark,
+      fallback,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(200).json({ item: result.item });
+  });
+
+  app.patch('/api/stock/review', requireHost, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const reviewKey = typeof body.reviewKey === 'string' ? body.reviewKey : '';
+    const remark = typeof body.remark === 'string' ? body.remark : '';
+    if (!reviewKey.trim()) {
+      res.status(400).json({ error: 'Missing reviewKey.' });
+      return;
+    }
+    const result = stockStore.updateReviewRemark(reviewKey, remark);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(200).json({ item: result.item });
+  });
+
+  app.delete('/api/stock/review', requireHost, (req, res) => {
+    const bodyKey =
+      req.body && typeof req.body === 'object' && typeof (req.body as Record<string, unknown>).reviewKey === 'string'
+        ? ((req.body as Record<string, unknown>).reviewKey as string)
+        : '';
+    const queryKey = typeof req.query.reviewKey === 'string' ? req.query.reviewKey : '';
+    const reviewKey = (bodyKey || queryKey).trim();
+    if (!reviewKey) {
+      res.status(400).json({ error: 'Missing reviewKey.' });
+      return;
+    }
+    const removed = stockStore.unmarkReviewed(reviewKey);
+    if (!removed) {
+      res.status(404).json({ error: 'Reviewed stock entry not found.' });
+      return;
+    }
+    res.json({ removed: true });
+  });
+
+  app.delete('/api/stock/reviews', requireHost, (_req, res) => {
+    const clearedCount = stockStore.clearAllReviews();
+    res.json({ clearedCount });
+  });
+
   // --- Exact Single-List XLSX Export (Matches User's Active Selection & Filters) ---
   app.get('/api/export/xlsx', async (req, res) => {
     const listRaw = qStr(req.query.list);
@@ -668,7 +806,7 @@ async function startServer() {
     }
 
     const isStockList = STOCK_EXPORT_LISTS.has(listRaw);
-    if (isStockList && !stockStore.hasSnapshot()) {
+    if (isStockList && listRaw !== 'stock-reviewed' && !stockStore.hasSnapshot()) {
       res.status(400).json({ error: 'No Opening & Closing Stock report available to export.' });
       return;
     }
@@ -742,22 +880,6 @@ async function startServer() {
     }
   });
 
-  // --- Technical Architecture, Tools, APIs & Formulas PowerPoint (.pptx) Export ---
-  app.get('/api/export/tech-specs-pptx', async (_req, res) => {
-    try {
-      const { buffer, fileName } = await buildTechSpecsPptxBuffer();
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      );
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.setHeader('Content-Length', String(buffer.length));
-      res.send(buffer);
-    } catch {
-      res.status(500).json({ error: 'Failed to generate PowerPoint presentation.' });
-    }
-  });
-
   // --- Analytics Endpoints ---
   app.get('/api/products', (req, res) => {
     const sortRaw = qStr(req.query.sortBy);
@@ -807,6 +929,7 @@ async function startServer() {
         startDate: qDate(req.query.startDate),
         endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
+        subCategory: qStr(req.query.subCategory),
         sortBy,
         limit: qNum(req.query.limit, 100, 10, 500),
       }),

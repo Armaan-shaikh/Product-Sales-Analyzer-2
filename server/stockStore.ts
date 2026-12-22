@@ -9,6 +9,7 @@ import type {
   ForecastTrendLabel,
   InternalTransferSuggestion,
   MatchedStoreColumnMapping,
+  ReviewedStockItem,
   StockAlertStatus,
   StockCoverRow,
   StockIngestJob,
@@ -848,6 +849,18 @@ const STATUS_SORT_ORDER: Record<StockAlertStatus, number> = {
   HEALTHY: 4,
 };
 
+function makeReviewKey(storeKey: string, productId: string): string {
+  return `${storeKey}\x1f${productId}`;
+}
+
+const VALID_REVIEW_STATUSES = new Set<StockAlertStatus>([
+  'IMMEDIATE_TRANSFER',
+  'NEEDS_ATTENTION',
+  'HEALTHY',
+  'OVERSTOCK_DONOR',
+  'NO_SALES_STOCK',
+]);
+
 class StockStore {
   private records = new Map<string, StockRecord>();
   private wideSnapshot: WideStockSnapshot | null = null;
@@ -855,6 +868,205 @@ class StockStore {
   private stockVersion = 0;
   private evaluatedCache: EvaluatedStockCache | null = null;
   private queryCache = new Map<string, StockTransferResponse>();
+  private reviewedItems = new Map<string, ReviewedStockItem>();
+  private readonly reviewFilePath = path.resolve(process.cwd(), 'runtime', 'reviewed-stock.json');
+
+  constructor() {
+    this.loadReviewsFromDisk();
+  }
+
+  private loadReviewsFromDisk() {
+    try {
+      if (!fs.existsSync(this.reviewFilePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.reviewFilePath, 'utf8'));
+      if (!Array.isArray(raw)) return;
+      for (const entry of raw) {
+        if (!entry || typeof entry !== 'object') continue;
+        const reviewKey = typeof entry.reviewKey === 'string' ? entry.reviewKey.trim() : '';
+        const remark = typeof entry.remark === 'string' ? entry.remark.trim() : '';
+        if (!reviewKey || !remark) continue;
+        const origStatus: StockAlertStatus = VALID_REVIEW_STATUSES.has(entry.originalStatus)
+          ? entry.originalStatus
+          : 'IMMEDIATE_TRANSFER';
+        this.reviewedItems.set(reviewKey, {
+          reviewKey,
+          rowKey: typeof entry.rowKey === 'string' ? entry.rowKey : reviewKey,
+          storeKey: typeof entry.storeKey === 'string' ? entry.storeKey : '',
+          storeId: typeof entry.storeId === 'string' ? entry.storeId : '',
+          storeName: typeof entry.storeName === 'string' ? entry.storeName : '',
+          sourceType: typeof entry.sourceType === 'string' ? entry.sourceType : 'STORE',
+          region: typeof entry.region === 'string' ? entry.region : '',
+          productId: typeof entry.productId === 'string' ? entry.productId : '',
+          productName: typeof entry.productName === 'string' ? entry.productName : '',
+          category: typeof entry.category === 'string' ? entry.category : 'Uncategorized',
+          subCategory: typeof entry.subCategory === 'string' ? entry.subCategory : 'Uncategorized',
+          unit: typeof entry.unit === 'string' ? entry.unit : 'Unit',
+          barcode: typeof entry.barcode === 'string' ? entry.barcode : '',
+          originalStatus: origStatus,
+          stockOpening: Number(entry.stockOpening) || 0,
+          stockClosing: Number(entry.stockClosing) || 0,
+          currentCoverDays:
+            entry.currentCoverDays === null || entry.currentCoverDays === undefined
+              ? null
+              : Number(entry.currentCoverDays),
+          targetCoverQty: Number(entry.targetCoverQty) || 0,
+          shortageQty: Number(entry.shortageQty) || 0,
+          surplusQty: Number(entry.surplusQty) || 0,
+          shortageCost: Number(entry.shortageCost) || 0,
+          actionLabel: typeof entry.actionLabel === 'string' ? entry.actionLabel : '',
+          remark,
+          reviewedAt: typeof entry.reviewedAt === 'string' ? entry.reviewedAt : new Date().toISOString(),
+          updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString(),
+          inCurrentSnapshot: false,
+        });
+      }
+    } catch {
+      // ignore unreadable persisted reviews file
+    }
+  }
+
+  private saveReviewsToDisk() {
+    try {
+      fs.mkdirSync(path.dirname(this.reviewFilePath), { recursive: true });
+      const payload = Array.from(this.reviewedItems.values()).map(({ inCurrentSnapshot: _ignore, ...rest }) => rest);
+      fs.writeFileSync(this.reviewFilePath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    } catch {
+      // keep in-memory state if disk write fails
+    }
+  }
+
+  markReviewed(params: {
+    reviewKey?: string;
+    storeKey?: string;
+    productId?: string;
+    remark: string;
+    fallback?: Partial<ReviewedStockItem>;
+  }): { ok: true; item: ReviewedStockItem } | { ok: false; status: number; error: string } {
+    const trimmedRemark = typeof params.remark === 'string' ? params.remark.trim() : '';
+    if (!trimmedRemark) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'A remark is mandatory before marking stock as Review Done.',
+      };
+    }
+    if (trimmedRemark.length > 1000) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Remark is too long (maximum 1,000 characters).',
+      };
+    }
+
+    const storeKey = (params.storeKey || params.fallback?.storeKey || '').trim();
+    const productId = (params.productId || params.fallback?.productId || '').trim();
+    const reviewKey = (params.reviewKey || '').trim() || (storeKey && productId ? makeReviewKey(storeKey, productId) : '');
+    if (!reviewKey) {
+      return { ok: false, status: 400, error: 'Missing store/product identifier for review.' };
+    }
+
+    // Prefer live evaluated row data if available in cache
+    const liveRow = this.evaluatedCache?.allRows.find(
+      (r) => makeReviewKey(r.storeKey, r.productId) === reviewKey,
+    );
+    const existing = this.reviewedItems.get(reviewKey);
+    const now = new Date().toISOString();
+    const fb = params.fallback || {};
+
+    const origStatus: StockAlertStatus =
+      existing?.originalStatus ||
+      (liveRow && VALID_REVIEW_STATUSES.has(liveRow.status) ? liveRow.status : undefined) ||
+      (fb.originalStatus && VALID_REVIEW_STATUSES.has(fb.originalStatus) ? fb.originalStatus : 'IMMEDIATE_TRANSFER');
+
+    const item: ReviewedStockItem = {
+      reviewKey,
+      rowKey: liveRow?.rowKey || fb.rowKey || existing?.rowKey || reviewKey,
+      storeKey: liveRow?.storeKey || storeKey || existing?.storeKey || '',
+      storeId: liveRow?.storeId || fb.storeId || existing?.storeId || '',
+      storeName: liveRow?.storeName || fb.storeName || existing?.storeName || '',
+      sourceType: liveRow?.sourceType || fb.sourceType || existing?.sourceType || 'STORE',
+      region: liveRow?.region || fb.region || existing?.region || '',
+      productId: liveRow?.productId || productId || existing?.productId || '',
+      productName: liveRow?.productName || fb.productName || existing?.productName || '',
+      category: liveRow?.category || fb.category || existing?.category || 'Uncategorized',
+      subCategory: liveRow?.subCategory || fb.subCategory || existing?.subCategory || 'Uncategorized',
+      unit: liveRow?.unit || fb.unit || existing?.unit || 'Unit',
+      barcode: liveRow?.barcode || fb.barcode || existing?.barcode || '',
+      originalStatus: origStatus,
+      stockOpening: liveRow?.stockOpening ?? fb.stockOpening ?? existing?.stockOpening ?? 0,
+      stockClosing: liveRow?.stockClosing ?? fb.stockClosing ?? existing?.stockClosing ?? 0,
+      currentCoverDays: liveRow ? liveRow.currentCoverDays : (fb.currentCoverDays ?? existing?.currentCoverDays ?? null),
+      targetCoverQty: liveRow?.targetCoverQty ?? fb.targetCoverQty ?? existing?.targetCoverQty ?? 0,
+      shortageQty: liveRow?.shortageQty ?? fb.shortageQty ?? existing?.shortageQty ?? 0,
+      surplusQty: liveRow?.surplusQty ?? fb.surplusQty ?? existing?.surplusQty ?? 0,
+      shortageCost: liveRow?.shortageCost ?? fb.shortageCost ?? existing?.shortageCost ?? 0,
+      actionLabel: liveRow?.actionLabel || fb.actionLabel || existing?.actionLabel || '',
+      remark: trimmedRemark,
+      reviewedAt: existing?.reviewedAt || now,
+      updatedAt: now,
+      inCurrentSnapshot: Boolean(liveRow),
+    };
+
+    this.reviewedItems.set(reviewKey, item);
+    this.saveReviewsToDisk();
+    this.queryCache.clear();
+    return { ok: true, item };
+  }
+
+  updateReviewRemark(
+    reviewKey: string,
+    remark: string,
+  ): { ok: true; item: ReviewedStockItem } | { ok: false; status: number; error: string } {
+    const key = typeof reviewKey === 'string' ? reviewKey.trim() : '';
+    const existing = this.reviewedItems.get(key);
+    if (!existing) {
+      return { ok: false, status: 404, error: 'Reviewed stock entry not found.' };
+    }
+    const trimmedRemark = typeof remark === 'string' ? remark.trim() : '';
+    if (!trimmedRemark) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'A remark is mandatory and cannot be blank.',
+      };
+    }
+    if (trimmedRemark.length > 1000) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Remark is too long (maximum 1,000 characters).',
+      };
+    }
+    const updated: ReviewedStockItem = {
+      ...existing,
+      remark: trimmedRemark,
+      updatedAt: new Date().toISOString(),
+    };
+    this.reviewedItems.set(key, updated);
+    this.saveReviewsToDisk();
+    this.queryCache.clear();
+    return { ok: true, item: updated };
+  }
+
+  unmarkReviewed(reviewKey: string): boolean {
+    const key = typeof reviewKey === 'string' ? reviewKey.trim() : '';
+    const deleted = this.reviewedItems.delete(key);
+    if (deleted) {
+      this.saveReviewsToDisk();
+      this.queryCache.clear();
+    }
+    return deleted;
+  }
+
+  clearAllReviews(): number {
+    const count = this.reviewedItems.size;
+    if (count > 0) {
+      this.reviewedItems.clear();
+      this.saveReviewsToDisk();
+      this.queryCache.clear();
+    }
+    return count;
+  }
 
   hasSnapshot(): boolean {
     return this.meta !== null && (this.records.size > 0 || this.wideSnapshot !== null);
@@ -1252,7 +1464,7 @@ class StockStore {
         matchedStoreMappings: matchRes.mappings,
       };
     } else {
-      sourceRecords = this.records.values();
+      sourceRecords = Array.from(this.records.values());
     }
 
     for (const rec of sourceRecords) {
@@ -2228,6 +2440,7 @@ class StockStore {
           negativeStockCount: 0,
           zeroStockWithDemandCount: 0,
           deadStockCount: 0,
+          reviewedCount: this.reviewedItems.size,
           totalClosingCost: 0,
           totalShortageCost: 0,
           totalTransferableValue: 0,
@@ -2242,6 +2455,9 @@ class StockStore {
         transferPlan: [],
         deadStock: [],
         totalDeadStockCount: 0,
+        reviewedItems: Array.from(this.reviewedItems.values()).sort((a, b) =>
+          b.reviewedAt.localeCompare(a.reviewedAt),
+        ),
       };
     }
 
@@ -2276,6 +2492,8 @@ class StockStore {
 
     const storeMap = new Map<string, StockStoreSummary>();
     const items: StockCoverRow[] = [];
+    const reviewedItems: ReviewedStockItem[] = [];
+    const seenReviewKeys = new Set<string>();
     let totalFilteredItems = 0;
 
     for (const r of evaluated.allRows) {
@@ -2284,8 +2502,58 @@ class StockStore {
       if (categoryFilter && r.category !== categoryFilter) continue;
       if (subCategoryFilter && r.subCategory !== subCategoryFilter) continue;
 
-      totalEvaluatedRows += 1;
+      const reviewKey = makeReviewKey(r.storeKey, r.productId);
+      const savedReview = this.reviewedItems.get(reviewKey);
+
+      // Keep physical stock valuation accurate across all lines
       totalClosingCost += r.stockClosingCost;
+
+      if (savedReview) {
+        seenReviewKeys.add(reviewKey);
+        let matchesRevSearch = true;
+        if (searchLower) {
+          matchesRevSearch =
+            r.productName.toLowerCase().includes(searchLower) ||
+            r.productId.toLowerCase().includes(searchLower) ||
+            r.storeName.toLowerCase().includes(searchLower) ||
+            r.storeId.toLowerCase().includes(searchLower) ||
+            r.category.toLowerCase().includes(searchLower) ||
+            r.subCategory.toLowerCase().includes(searchLower) ||
+            r.barcode.toLowerCase().includes(searchLower) ||
+            r.region.toLowerCase().includes(searchLower) ||
+            savedReview.remark.toLowerCase().includes(searchLower);
+        }
+        if (matchesRevSearch) {
+          reviewedItems.push({
+            ...savedReview,
+            rowKey: r.rowKey,
+            storeKey: r.storeKey,
+            storeId: r.storeId,
+            storeName: r.storeName,
+            sourceType: r.sourceType,
+            region: r.region,
+            productId: r.productId,
+            productName: r.productName,
+            category: r.category,
+            subCategory: r.subCategory,
+            unit: r.unit,
+            barcode: r.barcode,
+            stockOpening: r.stockOpening,
+            stockClosing: r.stockClosing,
+            currentCoverDays: r.currentCoverDays,
+            targetCoverQty: r.targetCoverQty,
+            shortageQty: r.shortageQty,
+            surplusQty: r.surplusQty,
+            shortageCost: r.shortageCost,
+            actionLabel: r.actionLabel,
+            inCurrentSnapshot: true,
+          });
+        }
+        // Exclude reviewed rows from active flagged/immediate transfer counts, tables, and store risk tallies
+        continue;
+      }
+
+      totalEvaluatedRows += 1;
       totalShortageCost += r.shortageCost;
       if (r.stockClosing < 0) negativeStockCount += 1;
       if (r.stockClosing <= 0 && r.adjustedDailyQty > 0) zeroStockWithDemandCount += 1;
@@ -2363,11 +2631,36 @@ class StockStore {
       }
     }
 
-    // Filter transfer plan by region, store, category, subCategory
+    // Include previously reviewed items not present in the current snapshot (still matching filters)
+    for (const [key, saved] of this.reviewedItems.entries()) {
+      if (seenReviewKeys.has(key)) continue;
+      if (regionFilter && saved.region !== regionFilter) continue;
+      if (storeFilter && saved.storeKey !== storeFilter) continue;
+      if (categoryFilter && saved.category !== categoryFilter) continue;
+      if (subCategoryFilter && saved.subCategory !== subCategoryFilter) continue;
+      if (searchLower) {
+        const match =
+          saved.productName.toLowerCase().includes(searchLower) ||
+          saved.productId.toLowerCase().includes(searchLower) ||
+          saved.storeName.toLowerCase().includes(searchLower) ||
+          saved.storeId.toLowerCase().includes(searchLower) ||
+          saved.category.toLowerCase().includes(searchLower) ||
+          saved.subCategory.toLowerCase().includes(searchLower) ||
+          saved.barcode.toLowerCase().includes(searchLower) ||
+          saved.region.toLowerCase().includes(searchLower) ||
+          saved.remark.toLowerCase().includes(searchLower);
+        if (!match) continue;
+      }
+      reviewedItems.push({ ...saved, inCurrentSnapshot: false });
+    }
+    reviewedItems.sort((a, b) => b.reviewedAt.localeCompare(a.reviewedAt));
+
+    // Filter transfer plan by region, store, category, subCategory, and exclude reviewed items
     let totalTransferableValue = 0;
     let suggestedTransferCount = 0;
     const transferPlan: InternalTransferSuggestion[] = [];
     for (const t of evaluated.allTransfers) {
+      if (this.reviewedItems.has(makeReviewKey(t.toStoreKey, t.productId))) continue;
       if (regionFilter && t.toRegion !== regionFilter && t.fromRegion !== regionFilter) continue;
       if (storeFilter && t.toStoreKey !== storeFilter) continue;
       if (categoryFilter && t.category !== categoryFilter) continue;
@@ -2446,6 +2739,7 @@ class StockStore {
         negativeStockCount,
         zeroStockWithDemandCount,
         deadStockCount: totalDeadStockCount,
+        reviewedCount: reviewedItems.length,
         totalClosingCost: Number(totalClosingCost.toFixed(2)),
         totalShortageCost: Number(totalShortageCost.toFixed(2)),
         totalTransferableValue: Number(totalTransferableValue.toFixed(2)),
@@ -2460,6 +2754,7 @@ class StockStore {
       transferPlan,
       deadStock,
       totalDeadStockCount,
+      reviewedItems,
     };
 
     // Keep bounded LRU cache of last 16 filter combinations for instant switching

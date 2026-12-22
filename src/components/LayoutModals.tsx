@@ -1,17 +1,183 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Check, Cloud, Copy, Globe, Loader2, RefreshCw, Shield, Square, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  BarChart3,
+  Box,
+  CalendarClock,
+  CalendarRange,
+  Check,
+  Cloud,
+  Compass,
+  Copy,
+  Globe,
+  Loader2,
+  MapPin,
+  Moon,
+  Palette,
+  PieChart,
+  RefreshCw,
+  RotateCcw,
+  Scale,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Store,
+  Target,
+  TrendingUp,
+  Upload,
+  X,
+} from 'lucide-react';
 import { apiJson } from '../lib/format.ts';
-import type { AnalysisSettings } from '../types/pio.ts';
+import type { AnalysisSettings, AppThemeId, WorkspaceOverview } from '../types/pio.ts';
+import { SearchableSelect } from './SearchableSelect.tsx';
+
+const THEME_OPTIONS: Array<{
+  id: AppThemeId;
+  name: string;
+  tagline: string;
+  swatchStyle: string;
+  accentDot: string;
+}> = [
+  {
+    id: 'paper',
+    name: 'Warm Paper',
+    tagline: 'Soft cream classic',
+    swatchStyle: 'linear-gradient(135deg, #F6F5F0 0%, #EFECE3 55%, #FFFFFF 100%)',
+    accentDot: '#1C1C1A',
+  },
+  {
+    id: 'ocean',
+    name: 'Ocean Mist',
+    tagline: 'Cool blue & seafoam',
+    swatchStyle: 'linear-gradient(135deg, #BAE6FD 0%, #E0F2FE 50%, #99F6E4 100%)',
+    accentDot: '#0C4A6E',
+  },
+  {
+    id: 'dark',
+    name: 'Dark Mode',
+    tagline: 'Deep midnight gradient',
+    swatchStyle: 'linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #0F2F36 100%)',
+    accentDot: '#38BDF8',
+  },
+  {
+    id: 'glass',
+    name: 'Glass UI',
+    tagline: 'Frosted translucent aurora',
+    swatchStyle:
+      'linear-gradient(135deg, rgba(147,197,253,0.9) 0%, rgba(216,180,254,0.85) 50%, rgba(153,246,228,0.9) 100%)',
+    accentDot: '#334155',
+  },
+];
 
 interface SettingsModalProps {
   open: boolean;
   settings: AnalysisSettings;
+  overview: WorkspaceOverview | null;
   onChange: (next: AnalysisSettings) => void;
+  onApplyDefaults: (next: {
+    region: string;
+    store: string;
+    category: string;
+    subCategory: string;
+  }) => void;
   onClose: () => void;
 }
 
-export function SettingsModal({ open, settings, onChange, onClose }: SettingsModalProps) {
+export function SettingsModal({
+  open,
+  settings,
+  overview,
+  onChange,
+  onApplyDefaults,
+  onClose,
+}: SettingsModalProps) {
+  const defaultRegion = settings.defaultRegion || 'ALL';
+  const defaultStore = settings.defaultStore || 'ALL';
+  const defaultCategory = settings.defaultCategory || 'ALL';
+  const defaultSubCategory = settings.defaultSubCategory || 'ALL';
+
+  const regionOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Regions' },
+      ...(overview?.regions || []).map((r) => ({ value: r, label: r })),
+    ],
+    [overview?.regions],
+  );
+
+  const visibleStores = useMemo(() => {
+    const all = overview?.stores || [];
+    return defaultRegion !== 'ALL' ? all.filter((s) => s.region === defaultRegion) : all;
+  }, [overview?.stores, defaultRegion]);
+
+  const storeOptions = useMemo(
+    () => [
+      { value: 'ALL', label: `All Stores (${visibleStores.length})` },
+      ...visibleStores.map((st) => ({
+        value: st.storeKey,
+        label: `${st.storeName} (${st.storeCode})`,
+        hint: st.region,
+      })),
+    ],
+    [visibleStores],
+  );
+
+  const categoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Categories' },
+      ...(overview?.categories || []).map((c) => ({ value: c, label: c })),
+    ],
+    [overview?.categories],
+  );
+
+  const availableSubCategories = useMemo(() => {
+    if (defaultCategory !== 'ALL' && overview?.categorySubCategories?.[defaultCategory]) {
+      return overview.categorySubCategories[defaultCategory];
+    }
+    return overview?.subCategories || [];
+  }, [defaultCategory, overview?.categorySubCategories, overview?.subCategories]);
+
+  const subCategoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Sub-Categories' },
+      ...availableSubCategories.map((sc) => ({ value: sc, label: sc })),
+    ],
+    [availableSubCategories],
+  );
+
   if (!open) return null;
+
+  const hasData = Boolean(overview?.hasData);
+  const hasAnyDefault =
+    defaultRegion !== 'ALL' ||
+    defaultStore !== 'ALL' ||
+    defaultCategory !== 'ALL' ||
+    defaultSubCategory !== 'ALL';
+
+  const updateDefaults = (patch: Partial<{
+    region: string;
+    store: string;
+    category: string;
+    subCategory: string;
+  }>) => {
+    const nextRegion = patch.region ?? defaultRegion;
+    const nextStore = patch.store ?? defaultStore;
+    const nextCategory = patch.category ?? defaultCategory;
+    const nextSubCategory = patch.subCategory ?? defaultSubCategory;
+    onChange({
+      ...settings,
+      defaultRegion: nextRegion,
+      defaultStore: nextStore,
+      defaultCategory: nextCategory,
+      defaultSubCategory: nextSubCategory,
+    });
+    onApplyDefaults({
+      region: nextRegion,
+      store: nextStore,
+      category: nextCategory,
+      subCategory: nextSubCategory,
+    });
+  };
 
   return (
     <div
@@ -19,10 +185,14 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
       role="dialog"
       aria-modal="true"
       aria-label="Analysis Settings"
+      onClick={onClose}
     >
-      <div className="bg-white border border-[#DDD9CE] rounded-xl w-full max-w-lg overflow-hidden shadow-lg">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#DDD9CE]">
-          <h2 className="text-base font-semibold text-[#1C1C1A]">Analysis Preferences</h2>
+      <div
+        className="bg-white border border-[#DDD9CE] rounded-xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#DDD9CE] shrink-0">
+          <h2 className="text-base font-semibold text-[#1C1C1A]">Settings &amp; Defaults</h2>
           <button
             type="button"
             onClick={onClose}
@@ -33,129 +203,296 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
           </button>
         </div>
 
-        <div className="p-6 space-y-5">
-          <div>
-            <label className="block text-sm font-medium text-[#1C1C1A] mb-1.5">
-              Currency Symbol
-            </label>
-            <div className="flex gap-2">
-              {['₹', '$', '€', '£'].map((sym) => (
+        <div className="p-6 overflow-y-auto space-y-6">
+          {/* Theme Picker */}
+          <section className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Palette className="w-4 h-4 text-[#0F766E]" />
+              <h3 className="text-sm font-semibold text-[#1C1C1A]">Appearance Theme</h3>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {THEME_OPTIONS.map((t) => {
+                const selected = (settings.theme || 'paper') === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onChange({ ...settings, theme: t.id })}
+                    className={`text-left rounded-xl p-2.5 border transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/20 bg-[#FAF9F5]'
+                        : 'border-[#DDD9CE] bg-white hover:border-[#C6C1B5]'
+                    }`}
+                  >
+                    <div
+                      className="h-12 rounded-lg border border-black/10 relative overflow-hidden mb-2"
+                      style={{ background: t.swatchStyle }}
+                    >
+                      {t.id === 'glass' && (
+                        <div className="absolute inset-2 rounded-md bg-white/55 border border-white/80 flex items-center justify-center">
+                          <Sparkles className="w-3.5 h-3.5 text-slate-700" />
+                        </div>
+                      )}
+                      {t.id === 'dark' && (
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <Moon className="w-4 h-4 text-sky-300/90" />
+                        </div>
+                      )}
+                      {selected && (
+                        <span
+                          className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full flex items-center justify-center text-white"
+                          style={{ backgroundColor: t.accentDot }}
+                        >
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs font-semibold text-[#1C1C1A] leading-tight">
+                      {t.name}
+                    </div>
+                    <div className="text-[11px] text-[#5E5C56] leading-tight mt-0.5">
+                      {t.tagline}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Default Filters across all modules */}
+          <section className="space-y-3 pt-4 border-t border-[#ECEAE2]">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-[#0F766E]" />
+                  <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                    Default Filter Settings (All Modules)
+                  </h3>
+                </div>
+                <p className="text-xs text-[#5E5C56] mt-0.5">
+                  Choose your default Region, Store, Category, and Sub-Category. They stay saved
+                  and apply automatically across every module in the software.
+                </p>
+              </div>
+              {hasAnyDefault && (
                 <button
-                  key={sym}
                   type="button"
-                  onClick={() => onChange({ ...settings, currencySymbol: sym })}
-                  className={`px-4 py-2 text-sm font-mono rounded-lg border transition-colors cursor-pointer ${
-                    settings.currencySymbol === sym
-                      ? 'bg-[#1C1C1A] text-white border-[#1C1C1A]'
-                      : 'bg-white text-[#1C1C1A] border-[#DDD9CE] hover:bg-[#EFECE5]'
-                  }`}
+                  onClick={() =>
+                    updateDefaults({
+                      region: 'ALL',
+                      store: 'ALL',
+                      category: 'ALL',
+                      subCategory: 'ALL',
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#5E5C56] hover:text-[#1C1C1A] hover:border-[#1C1C1A] cursor-pointer shrink-0"
                 >
-                  {sym}
+                  <RotateCcw className="w-3 h-3" />
+                  Clear Defaults
                 </button>
-              ))}
+              )}
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-4">
+            {!hasData && (
+              <div className="text-xs text-[#92400E] bg-[#FFFBEB] border border-[#F59E0B]/30 rounded-lg px-3 py-2">
+                Load sales data under Import Data to pick specific Regions, Stores, Categories, or
+                Sub-Categories. Saved defaults will still be remembered for next time.
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1A] mb-1">
+                  Default Region
+                </label>
+                <SearchableSelect
+                  ariaLabel="Default Region"
+                  value={defaultRegion}
+                  disabled={!hasData && defaultRegion === 'ALL'}
+                  onChange={(val) => updateDefaults({ region: val, store: 'ALL' })}
+                  options={regionOptions}
+                  searchPlaceholder="Search region..."
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1A] mb-1">
+                  Default Store
+                </label>
+                <SearchableSelect
+                  ariaLabel="Default Store"
+                  value={defaultStore}
+                  disabled={!hasData && defaultStore === 'ALL'}
+                  onChange={(val) => updateDefaults({ store: val })}
+                  options={storeOptions}
+                  searchPlaceholder="Search store name or code..."
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1A] mb-1">
+                  Default Category
+                </label>
+                <SearchableSelect
+                  ariaLabel="Default Category"
+                  value={defaultCategory}
+                  disabled={!hasData && defaultCategory === 'ALL'}
+                  onChange={(val) => updateDefaults({ category: val, subCategory: 'ALL' })}
+                  options={categoryOptions}
+                  searchPlaceholder="Search category..."
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1A] mb-1">
+                  Default Sub-Category
+                </label>
+                <SearchableSelect
+                  ariaLabel="Default Sub-Category"
+                  value={defaultSubCategory}
+                  disabled={!hasData && defaultSubCategory === 'ALL'}
+                  onChange={(val) => updateDefaults({ subCategory: val })}
+                  options={subCategoryOptions}
+                  searchPlaceholder="Search sub-category..."
+                  className="w-full"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Existing Analysis Preferences */}
+          <section className="space-y-4 pt-4 border-t border-[#ECEAE2]">
+            <h3 className="text-sm font-semibold text-[#1C1C1A]">Display &amp; Check Preferences</h3>
+
             <div>
-              <label
-                htmlFor="pref-topn"
-                className="block text-sm font-medium text-[#1C1C1A] mb-1.5"
-              >
-                Default Top-N (Store View)
+              <label className="block text-sm font-medium text-[#1C1C1A] mb-1.5">
+                Currency Symbol
               </label>
+              <div className="flex gap-2">
+                {['₹', '$', '€', '£'].map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => onChange({ ...settings, currencySymbol: sym })}
+                    className={`px-4 py-2 text-sm font-mono rounded-lg border transition-colors cursor-pointer ${
+                      settings.currencySymbol === sym
+                        ? 'bg-[#1C1C1A] text-white border-[#1C1C1A]'
+                        : 'bg-white text-[#1C1C1A] border-[#DDD9CE] hover:bg-[#EFECE5]'
+                    }`}
+                  >
+                    {sym}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="pref-topn"
+                  className="block text-sm font-medium text-[#1C1C1A] mb-1.5"
+                >
+                  Default Top-N (Store View)
+                </label>
+                <input
+                  id="pref-topn"
+                  type="number"
+                  min={10}
+                  max={100}
+                  value={settings.defaultTopN}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      defaultTopN: Math.min(100, Math.max(10, Number(e.target.value) || 25)),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono border border-[#DDD9CE] rounded-lg bg-white focus:outline-none focus:border-[#1C1C1A]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pref-bottomn"
+                  className="block text-sm font-medium text-[#1C1C1A] mb-1.5"
+                >
+                  Default Bottom-N (Store View)
+                </label>
+                <input
+                  id="pref-bottomn"
+                  type="number"
+                  min={5}
+                  max={25}
+                  value={settings.defaultBottomN}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      defaultBottomN: Math.min(25, Math.max(5, Number(e.target.value) || 15)),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono border border-[#DDD9CE] rounded-lg bg-white focus:outline-none focus:border-[#1C1C1A]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="pref-disc-threshold"
+                  className="text-sm font-medium text-[#1C1C1A]"
+                >
+                  Discount Outlier Threshold (Data Checks)
+                </label>
+                <span className="text-sm font-mono tabular-nums text-[#1C1C1A]">
+                  {settings.discountOutlierThresholdPct}%
+                </span>
+              </div>
               <input
-                id="pref-topn"
-                type="number"
-                min={10}
-                max={100}
-                value={settings.defaultTopN}
+                id="pref-disc-threshold"
+                type="range"
+                min={15}
+                max={60}
+                step={5}
+                value={settings.discountOutlierThresholdPct}
                 onChange={(e) =>
                   onChange({
                     ...settings,
-                    defaultTopN: Math.min(100, Math.max(10, Number(e.target.value) || 25)),
+                    discountOutlierThresholdPct: Number(e.target.value),
                   })
                 }
-                className="w-full px-3 py-2 text-sm font-mono border border-[#DDD9CE] rounded-lg bg-white focus:outline-none focus:border-[#1C1C1A]"
+                className="w-full accent-[#1C1C1A]"
               />
+              <p className="text-xs text-[#5E5C56] mt-1">
+                Items discounted more than this percentage are highlighted under Product Data Checks.
+              </p>
             </div>
-            <div>
-              <label
-                htmlFor="pref-bottomn"
-                className="block text-sm font-medium text-[#1C1C1A] mb-1.5"
-              >
-                Default Bottom-N (Store View)
-              </label>
+
+            <label className="flex items-start gap-3 pt-1 cursor-pointer">
               <input
-                id="pref-bottomn"
-                type="number"
-                min={5}
-                max={25}
-                value={settings.defaultBottomN}
+                type="checkbox"
+                checked={settings.flagScientificBarcodes}
                 onChange={(e) =>
-                  onChange({
-                    ...settings,
-                    defaultBottomN: Math.min(25, Math.max(5, Number(e.target.value) || 15)),
-                  })
+                  onChange({ ...settings, flagScientificBarcodes: e.target.checked })
                 }
-                className="w-full px-3 py-2 text-sm font-mono border border-[#DDD9CE] rounded-lg bg-white focus:outline-none focus:border-[#1C1C1A]"
+                className="mt-1 accent-[#1C1C1A]"
               />
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label
-                htmlFor="pref-disc-threshold"
-                className="text-sm font-medium text-[#1C1C1A]"
-              >
-                Discount Outlier Threshold (Data Checks)
-              </label>
-              <span className="text-sm font-mono tabular-nums text-[#1C1C1A]">
-                {settings.discountOutlierThresholdPct}%
-              </span>
-            </div>
-            <input
-              id="pref-disc-threshold"
-              type="range"
-              min={15}
-              max={60}
-              step={5}
-              value={settings.discountOutlierThresholdPct}
-              onChange={(e) =>
-                onChange({
-                  ...settings,
-                  discountOutlierThresholdPct: Number(e.target.value),
-                })
-              }
-              className="w-full accent-[#1C1C1A]"
-            />
-            <p className="text-xs text-[#5E5C56] mt-1">
-              Lines discounted above this percentage are flagged under Product Data Checks.
-            </p>
-          </div>
-
-          <label className="flex items-start gap-3 pt-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.flagScientificBarcodes}
-              onChange={(e) =>
-                onChange({ ...settings, flagScientificBarcodes: e.target.checked })
-              }
-              className="mt-1 accent-[#1C1C1A]"
-            />
-            <div>
-              <div className="text-sm font-medium text-[#1C1C1A]">
-                Flag Scientific-Notation Barcodes
+              <div>
+                <div className="text-sm font-medium text-[#1C1C1A]">
+                  Flag Shortened Excel Barcodes
+                </div>
+                <div className="text-xs text-[#5E5C56]">
+                  Catch barcodes that Excel accidentally turned into numbers like 8.30611E+12.
+                </div>
               </div>
-              <div className="text-xs text-[#5E5C56]">
-                Detect spreadsheet-truncated barcodes such as 8.30611E+12 during data quality audits.
-              </div>
-            </div>
-          </label>
+            </label>
+          </section>
         </div>
 
-        <div className="px-6 py-4 bg-[#F6F5F0] border-t border-[#DDD9CE] flex justify-end">
+        <div className="px-6 py-4 bg-[#F6F5F0] border-t border-[#DDD9CE] flex items-center justify-between shrink-0">
+          <span className="text-xs text-[#5E5C56]">
+            Theme and default filters are saved automatically on this browser.
+          </span>
           <button
             type="button"
             onClick={onClose}
@@ -553,6 +890,133 @@ export function ShareModal({ open, onClose }: ShareModalProps) {
   );
 }
 
+const MODULE_GUIDE_GROUPS: Array<{
+  heading: string;
+  items: Array<{
+    name: string;
+    icon: typeof Box;
+    summary: string;
+    whenToUse: string;
+  }>;
+}> = [
+  {
+    heading: 'Getting Started',
+    items: [
+      {
+        name: 'Import Data',
+        icon: Upload,
+        summary:
+          'This is where you upload your store sales reports (CSV or Excel files). You can add reports for different cities or regions at the same time, and the software combines them automatically.',
+        whenToUse: 'Use this first whenever you get a fresh sales report or want to load sample data.',
+      },
+    ],
+  },
+  {
+    heading: 'Understanding Your Products',
+    items: [
+      {
+        name: 'Product Info',
+        icon: Box,
+        summary:
+          'A full catalog of every item you sold. Click any product to see its details, average selling price, how many bills included it, daily sales chart, and which stores sold it most.',
+        whenToUse: 'Use when you want to check everything about one specific product.',
+      },
+      {
+        name: 'Product Sales',
+        icon: BarChart3,
+        summary:
+          'Ranks your products from highest to lowest by total sales money, quantity sold, or number of bills. Also shows a day-by-day sales line chart and a region-by-region comparison.',
+        whenToUse: 'Use to quickly spot your overall bestsellers and see which days or regions earned the most.',
+      },
+      {
+        name: 'Product Contribution',
+        icon: PieChart,
+        summary:
+          'Shows what share (percentage) of your total business comes from each product, category, and sub-category — for example, "Almonds bring in 18% of all store sales."',
+        whenToUse: 'Use to understand which product groups drive most of your revenue or orders.',
+      },
+      {
+        name: 'Product Concentration',
+        icon: Target,
+        summary:
+          'Answers the simple question: "Do a few star items make most of my money?" It groups products into the top 50%, 80%, and 90% of sales so you can see where to focus shelf space.',
+        whenToUse: 'Use to find your small group of must-stock hero products versus slow-moving tail items.',
+      },
+    ],
+  },
+  {
+    heading: 'Comparing Items & Stores',
+    items: [
+      {
+        name: 'Product Assessment Comparison',
+        icon: Scale,
+        summary:
+          'Lets you put two or more products side by side to compare their sales, quantity sold, bill count, average price, and discounts fairly — even if one is sold by weight (kg) and another by piece.',
+        whenToUse: 'Use when deciding between two similar items, brands, or pack sizes.',
+      },
+      {
+        name: 'Top of Each Store',
+        icon: Store,
+        summary:
+          'Shows the best-selling and slowest-selling items inside your chosen region or store. You can adjust how many top and bottom items you want to see.',
+        whenToUse: 'Use before store visits to see what each store is great at selling and what barely moves.',
+      },
+    ],
+  },
+  {
+    heading: 'Time Patterns & Checking Mistakes',
+    items: [
+      {
+        name: 'Timing Analysis',
+        icon: CalendarClock,
+        summary:
+          'Shows when customers buy the most — which days of the week are busiest, which hours have rush crowds, and a colour grid showing peak shopping times.',
+        whenToUse: 'Use for planning staff shifts, deliveries, and peak-hour promotions.',
+      },
+      {
+        name: 'Product Data Checks',
+        icon: ShieldCheck,
+        summary:
+          'Automatically checks your sales file for mistakes like missing barcodes, shortened Excel barcodes, unusually high discounts, negative amounts, or mismatched names and prices.',
+        whenToUse: 'Use right after uploading data so billing or catalogue errors get fixed early.',
+      },
+    ],
+  },
+  {
+    heading: 'Planning Ahead & Managing Stock',
+    items: [
+      {
+        name: 'Prediction',
+        icon: TrendingUp,
+        summary:
+          'Estimates how much of each product you are likely to sell in the coming days based on recent daily sales. Clearly labels whether demand is Going Up, Steady, or Slowing Down.',
+        whenToUse: 'Use to prepare stock before busy weeks or spot items losing customer interest.',
+      },
+      {
+        name: 'Recommendation',
+        icon: Compass,
+        summary:
+          'Gives clear, simple action advice — which items to buy more of for a store, which slow items to reduce, and which stores sell a particular product best.',
+        whenToUse: 'Use when making everyday buying and assortment decisions without guessing.',
+      },
+      {
+        name: 'Cover Days Requirement',
+        icon: CalendarRange,
+        summary:
+          'Helps you answer: "How much stock should I keep so I do not run out for the next 7, 15, or 30 days?" Type in your current stock on hand and it tells you how much extra to order.',
+        whenToUse: 'Use when placing supplier orders or setting target stock levels.',
+      },
+      {
+        name: 'Opening & Closing Stock',
+        icon: ArrowLeftRight,
+        summary:
+          'Compares your live store stock report against actual daily sales to flag urgent low-stock items (Immediate Transfer in red) and items that need attention soon. It suggests moving extra stock from warehouses or overstocked stores, tracks Dead Stock (zero everywhere), and lets you mark flagged items as Review Done with a required remark so they move into a separate Reviewed Stock section.',
+        whenToUse: 'Use every day to prevent stockouts, plan store-to-store transfers, and track items your team has already checked.',
+      },
+    ],
+  },
+];
+
 export function InfoModal({ open, onClose }: InfoModalProps) {
   if (!open) return null;
 
@@ -562,12 +1026,21 @@ export function InfoModal({ open, onClose }: InfoModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="PIO Analyser Guide"
+      onClick={onClose}
     >
-      <div className="bg-white border border-[#DDD9CE] rounded-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-lg">
-        <div className="px-6 py-4 border-b border-[#DDD9CE] flex items-center justify-between">
-          <h2 className="text-base font-semibold text-[#1C1C1A]">
-            PIO Analyser — Supported Schema & Architecture
-          </h2>
+      <div
+        className="bg-white border border-[#DDD9CE] rounded-xl w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-4 border-b border-[#DDD9CE] flex items-center justify-between shrink-0">
+          <div>
+            <h2 className="text-base font-semibold text-[#1C1C1A]">
+              How to Use PIO Analyser (Simple Guide)
+            </h2>
+            <p className="text-xs text-[#5E5C56] mt-0.5">
+              Plain-language explanation of every section in the software.
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -577,65 +1050,71 @@ export function InfoModal({ open, onClose }: InfoModalProps) {
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto space-y-5 text-sm text-[#5E5C56] leading-relaxed">
-          <div>
-            <h3 className="text-sm font-semibold text-[#1C1C1A] mb-1.5">
-              Large Multi-Region File Ingestion
-            </h3>
-            <p>
-              Upload one or more regional PIO exports (.csv or .xlsx) — handles 50 MB+ files up to
-              300 MB per file via 4 MB chunked streaming uploads and asynchronous backend jobs so
-              103+ stores and 5,000+ products are indexed without freezing your browser. Each upload
-              computes a SHA-256 signature to catch duplicate uploads, validates column alignment
-              against your first loaded file, and every analysis module supports direct Excel
-              (.xlsx) workbook downloads.
-            </p>
-          </div>
 
-          <div>
-            <h3 className="text-sm font-semibold text-[#1C1C1A] mb-1.5">
-              Expected PIO Columns
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="p-3.5 rounded-lg bg-[#F6F5F0] border border-[#DDD9CE]">
-                <div className="font-semibold text-[#1C1C1A] mb-1">Required Columns</div>
-                <p className="font-mono text-[#5E5C56]">
-                  Store Name, Order ID, Product ID, Product, Quantity Ordered, Gross Sale
-                </p>
-              </div>
-              <div className="p-3.5 rounded-lg bg-[#F6F5F0] border border-[#DDD9CE]">
-                <div className="font-semibold text-[#1C1C1A] mb-1">Supported Enriched Columns (34-Col PIO)</div>
-                <p className="font-mono text-[#5E5C56]">
-                  Store ID, Region, Reference Order ID, Invoice Number, Order Sub ID, Order Date,
-                  Order Time, Size, Category, Brand, Sub Category, Barcode, Batch Variant ID, HSN /
-                  SAC Code, Unit, Void Amount, MRP, Void Quantity, Void Date, Void Time,
-                  Manufacturer ID, Discount Total Value, Discount Remarks, Discount IDs, Discount
-                  Names, Payment Mode, Bundle ID, Bundle Name
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold text-[#1C1C1A] mb-1.5">
-              Analytical Methodology Notes
-            </h3>
-            <ul className="list-disc pl-5 space-y-1.5">
+        <div className="p-6 overflow-y-auto space-y-6 text-sm text-[#5E5C56] leading-relaxed">
+          {/* Quick tips */}
+          <div className="p-4 rounded-xl bg-[#F6F5F0] border border-[#DDD9CE] space-y-2">
+            <h3 className="text-sm font-semibold text-[#1C1C1A]">Quick Everyday Tips</h3>
+            <ul className="space-y-1.5 text-xs text-[#5E5C56]">
               <li>
-                <strong className="text-[#1C1C1A]">Unit-Aware Comparison:</strong> Because PIO data
-                mixes weighted items (Kilogram) and counted items (Piece), comparisons highlight
-                unit differences and normalize realized price per unit, order reach %, and discount
-                rate %.
+                <strong className="text-[#1C1C1A]">Region &amp; Store (Center Top Bar):</strong>{' '}
+                Pick a city or one store here and every page updates right away.
               </li>
               <li>
-                <strong className="text-[#1C1C1A]">Single-Month Timing Scope:</strong> Date,
-                weekday, and hourly views expose intra-month operational peaks and do not project
-                multi-month seasonality.
+                <strong className="text-[#1C1C1A]">Date Range:</strong> Pick custom dates if you
+                only want to look at a week, weekend, or festival period.
+              </li>
+              <li>
+                <strong className="text-[#1C1C1A]">Settings (Gear Icon):</strong> Switch between 4
+                colour themes (including Glass UI) and save a default Region, Store, Category, and
+                Sub-Category so you do not have to pick them again every time.
+              </li>
+              <li>
+                <strong className="text-[#1C1C1A]">Excel Downloads:</strong> Most tables and charts
+                have an Export button so you can save the exact view you are looking at.
+              </li>
+              <li>
+                <strong className="text-[#1C1C1A]">Share View:</strong> Share a view-only link so
+                teammates on phones or other computers can check reports safely without changing data.
               </li>
             </ul>
           </div>
+
+          {/* All modules explained simply */}
+          {MODULE_GUIDE_GROUPS.map((group) => (
+            <div key={group.heading} className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">
+                {group.heading}
+              </h3>
+              <div className="grid grid-cols-1 gap-2.5">
+                {group.items.map((mod) => {
+                  const Icon = mod.icon;
+                  return (
+                    <div
+                      key={mod.name}
+                      className="p-3.5 rounded-xl bg-[#FAF9F5] border border-[#E7E3D9] flex items-start gap-3"
+                    >
+                      <div className="w-8 h-8 rounded-lg bg-white border border-[#DDD9CE] flex items-center justify-center shrink-0 mt-0.5">
+                        <Icon className="w-4 h-4 text-[#1C1C1A]" strokeWidth={1.75} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#1C1C1A]">{mod.name}</div>
+                        <p className="text-xs text-[#5E5C56] mt-0.5 leading-relaxed">
+                          {mod.summary}
+                        </p>
+                        <p className="text-[11px] text-[#0F766E] font-medium mt-1">
+                          When to use: {mod.whenToUse}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
-        <div className="px-6 py-4 bg-[#F6F5F0] border-t border-[#DDD9CE] flex justify-end">
+
+        <div className="px-6 py-4 bg-[#F6F5F0] border-t border-[#DDD9CE] flex justify-end shrink-0">
           <button
             type="button"
             onClick={onClose}

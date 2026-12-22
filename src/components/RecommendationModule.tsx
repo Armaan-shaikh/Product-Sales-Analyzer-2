@@ -42,6 +42,8 @@ interface RecommendationModuleProps {
   endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
 }
 
 export function RecommendationModule({
@@ -52,6 +54,8 @@ export function RecommendationModule({
   endDate,
   currencySymbol,
   initialProductId,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
 }: RecommendationModuleProps) {
   const [mode, setMode] = useState<'store' | 'product'>('store');
 
@@ -87,6 +91,8 @@ export function RecommendationModule({
     const qs = buildScopeQuery('ALL', 'ALL', {
       startDate,
       endDate,
+      category: defaultCategory !== 'ALL' ? defaultCategory : undefined,
+      subCategory: defaultSubCategory !== 'ALL' ? defaultSubCategory : undefined,
       sortBy: 'revenue',
       limit: 350,
     });
@@ -94,7 +100,7 @@ export function RecommendationModule({
       .then((res) => {
         if (!cancelled) {
           setProductCatalog(res.items);
-          if (!selectedProductId && res.items.length > 0) {
+          if (res.items.length > 0 && (!selectedProductId || !res.items.some((p) => p.productId === selectedProductId))) {
             setSelectedProductId(res.items[0].productId);
           }
         }
@@ -105,7 +111,7 @@ export function RecommendationModule({
     return () => {
       cancelled = true;
     };
-  }, [selectedProductId, startDate, endDate]);
+  }, [selectedProductId, startDate, endDate, defaultCategory, defaultSubCategory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,7 +168,22 @@ export function RecommendationModule({
     [productCatalog],
   );
 
-  const storeView = data?.mode === 'store' ? data.storeView : undefined;
+  const storeView = useMemo(() => {
+    const raw = data?.mode === 'store' ? data.storeView : undefined;
+    if (!raw) return undefined;
+    if (defaultCategory === 'ALL' && defaultSubCategory === 'ALL') return raw;
+    const matchCat = (item: { category: string; subCategory: string }) => {
+      if (defaultCategory !== 'ALL' && item.category !== defaultCategory) return false;
+      if (defaultSubCategory !== 'ALL' && item.subCategory !== defaultSubCategory) return false;
+      return true;
+    };
+    return {
+      ...raw,
+      prioritizeBuyMore: raw.prioritizeBuyMore.filter(matchCat),
+      introduceOpportunities: raw.introduceOpportunities.filter(matchCat),
+      dropOrReduce: raw.dropOrReduce.filter(matchCat),
+    };
+  }, [data, defaultCategory, defaultSubCategory]);
   const productView = data?.mode === 'product' ? data.productView : undefined;
 
   const storeScoreChartData = useMemo(() => {

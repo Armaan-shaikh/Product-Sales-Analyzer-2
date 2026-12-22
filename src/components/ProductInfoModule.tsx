@@ -35,6 +35,8 @@ interface ProductInfoModuleProps {
   endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
 }
 
 export function ProductInfoModule({
@@ -45,10 +47,17 @@ export function ProductInfoModule({
   endDate,
   currencySymbol,
   initialProductId,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
 }: ProductInfoModuleProps) {
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('ALL');
-  const [subCategory, setSubCategory] = useState('ALL');
+  const [category, setCategory] = useState(defaultCategory);
+  const [subCategory, setSubCategory] = useState(defaultSubCategory);
+
+  useEffect(() => {
+    setCategory(defaultCategory || 'ALL');
+    setSubCategory(defaultSubCategory || 'ALL');
+  }, [defaultCategory, defaultSubCategory]);
   const [brand, setBrand] = useState('ALL');
   const [unit, setUnit] = useState('ALL');
   const [sortBy, setSortBy] = useState<'revenue' | 'quantity' | 'orders' | 'name'>('revenue');

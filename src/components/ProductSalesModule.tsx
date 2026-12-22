@@ -31,6 +31,8 @@ interface ProductSalesModuleProps {
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
   onSelectProduct: (productId: string) => void;
 }
 
@@ -41,13 +43,21 @@ export function ProductSalesModule({
   startDate,
   endDate,
   currencySymbol,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
   onSelectProduct,
 }: ProductSalesModuleProps) {
   const [sortBy, setSortBy] = useState<'revenue' | 'quantity' | 'orders'>('revenue');
-  const [category, setCategory] = useState('ALL');
+  const [category, setCategory] = useState(defaultCategory);
+  const [subCategory, setSubCategory] = useState(defaultSubCategory);
   const [limit, setLimit] = useState<number>(100);
   const [data, setData] = useState<ProductSalesResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setCategory(defaultCategory || 'ALL');
+    setSubCategory(defaultSubCategory || 'ALL');
+  }, [defaultCategory, defaultSubCategory]);
 
   const categoryOptions = useMemo(
     () => [
@@ -75,6 +85,7 @@ export function ProductSalesModule({
       endDate,
       sortBy,
       category,
+      subCategory,
       limit,
     });
     apiJson<ProductSalesResponse>(`/api/analytics/sales${qs}`)
@@ -87,7 +98,7 @@ export function ProductSalesModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, startDate, endDate, sortBy, category, limit]);
+  }, [region, store, startDate, endDate, sortBy, category, subCategory, limit]);
 
   if (loading || !data) {
     return (
@@ -136,7 +147,10 @@ export function ProductSalesModule({
             id="sales-cat"
             ariaLabel="Category"
             value={category}
-            onChange={setCategory}
+            onChange={(nextCat) => {
+              setCategory(nextCat);
+              setSubCategory('ALL');
+            }}
             options={categoryOptions}
             searchPlaceholder="Search category..."
             variant="compact"
