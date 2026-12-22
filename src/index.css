@@ -508,6 +508,10 @@
   border-color: var(--app-border-strong);
 }
 
+:root[data-theme="dark"] .developer-signature-img {
+  filter: invert(1);
+}
+
 /* Subtle custom scrollbars for high-density data tables */
 ::-webkit-scrollbar {
   width: 8px;

@@ -1118,16 +1118,16 @@ export default function App() {
 
       {/* Bottom-Right Developer Watermark across all pages */}
       <div
-        className="fixed bottom-2.5 right-3.5 sm:bottom-3 sm:right-5 z-20 pointer-events-none select-none flex items-center gap-1.5 opacity-75"
-        aria-label="Developed by Shaikh Armaan"
+        className="fixed bottom-3 right-4 sm:bottom-4 sm:right-6 z-20 pointer-events-none select-none flex flex-col items-end gap-1 opacity-80"
+        aria-label="Developed by Armaan Shaikh"
       >
-        <span className="text-[10px] sm:text-[11px] font-medium tracking-wide text-[#5E5C56]">
-          Developed by
+        <span className="text-xs sm:text-[13px] font-medium tracking-wide text-[#5E5C56] whitespace-nowrap">
+          Developed by Armaan Shaikh
         </span>
         <img
           src="/assets/developer-signature.png"
           alt="Developer signature"
-          className="h-8 sm:h-9 w-auto object-contain"
+          className="h-12 sm:h-14 w-auto object-contain developer-signature-img"
         />
       </div>
     </div>
