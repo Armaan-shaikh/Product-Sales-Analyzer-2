@@ -56,9 +56,9 @@ const THEME_OPTIONS: Array<{
   {
     id: 'dark',
     name: 'Dark Mode',
-    tagline: 'Deep midnight gradient',
-    swatchStyle: 'linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #0F2F36 100%)',
-    accentDot: '#38BDF8',
+    tagline: 'Pure black & charcoal',
+    swatchStyle: 'linear-gradient(135deg, #000000 0%, #141414 55%, #262626 100%)',
+    accentDot: '#404040',
   },
   {
     id: 'glass',
@@ -235,7 +235,7 @@ export function SettingsModal({
                       )}
                       {t.id === 'dark' && (
                         <div className="absolute inset-0 flex items-center justify-center">
-                          <Moon className="w-4 h-4 text-sky-300/90" />
+                          <Moon className="w-4 h-4 text-neutral-200" />
                         </div>
                       )}
                       {selected && (

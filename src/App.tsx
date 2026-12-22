@@ -8,7 +8,7 @@ import {
   Compass,
   Info,
   MapPin,
-  Menu,
+  MoreVertical,
   PieChart,
   Scale,
   Settings,
@@ -17,6 +17,7 @@ import {
   Store,
   Target,
   TrendingUp,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -152,11 +153,11 @@ function loadInitialSettings(): AnalysisSettings {
   }
 }
 
-function PioHexLogo() {
+function PioHexLogo({ compact = false }: { compact?: boolean }) {
   return (
     <svg
-      width="74"
-      height="62"
+      width={compact ? 52 : 74}
+      height={compact ? 44 : 62}
       viewBox="0 0 88 74"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
@@ -252,7 +253,7 @@ export default function App() {
   const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
   const [focusedTopN, setFocusedTopN] = useState<{ count: number; nonce: number } | null>(null);
 
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
@@ -272,6 +273,15 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [settings]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
 
   // If saved default region/store is no longer in the loaded dataset, fall back gracefully to ALL
   useEffect(() => {
@@ -549,117 +559,110 @@ export default function App() {
   const fullMaxDate = overview?.fullDateRange?.max || overview?.dateRange?.max || '';
   const hasDateFilter = Boolean(startDate || endDate);
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#FAF9F5] border-r border-[#C6C1B5]">
-      {/* Logo Header matching Wireframe */}
-      <div className="h-[74px] flex items-center justify-center border-b border-[#C6C1B5] px-4 shrink-0">
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F6F5F0] text-[#1C1C1A] app-shell">
+      {/* Subtle click-away backdrop when floating Menu blocks are open (no enclosing panel!) */}
+      {menuOpen && (
         <button
           type="button"
-          onClick={() => {
-            setActiveModule(canEdit ? 'import' : 'product-info');
-            setMobileNavOpen(false);
-          }}
-          className="flex items-center gap-3 cursor-pointer"
-          aria-label={canEdit ? 'Return to Import Data' : 'Return to Product Info'}
+          onClick={() => setMenuOpen(false)}
+          aria-label="Close floating menu"
+          className="fixed inset-0 z-40 bg-black/15 backdrop-blur-[1px] cursor-default"
+        />
+      )}
+
+      {/* Floating Three-Dot "Menu" Trigger + Separate Floating Module Blocks */}
+      <div className="fixed top-[15px] left-4 sm:left-5 z-50 flex flex-col items-start gap-2.5 pointer-events-none">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-expanded={menuOpen}
+          aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          className={`pointer-events-auto inline-flex items-center gap-2 h-11 px-4 rounded-2xl text-sm font-semibold tracking-wide transition-all duration-150 cursor-pointer select-none ${
+            menuOpen ? 'floating-menu-block-active' : 'floating-menu-block'
+          }`}
         >
-          <PioHexLogo />
+          {menuOpen ? (
+            <X className="w-4 h-4 shrink-0" strokeWidth={2.2} />
+          ) : (
+            <MoreVertical className="w-4 h-4 shrink-0" strokeWidth={2.2} />
+          )}
+          <span>Menu</span>
         </button>
+
+        {menuOpen && (
+          <nav
+            aria-label="Analysis Modules"
+            className="pointer-events-auto flex flex-col items-start gap-2 max-h-[calc(100vh-84px)] overflow-y-auto pb-4 pr-2"
+          >
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModule('import');
+                  setMenuOpen(false);
+                }}
+                style={{ animationDelay: '0ms' }}
+                className={`floating-block-enter inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl text-[13px] font-semibold transition-all duration-150 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap ${
+                  activeModule === 'import' ? 'floating-menu-block-active' : 'floating-menu-block'
+                }`}
+              >
+                <Upload className="w-4 h-4 shrink-0 opacity-85" strokeWidth={1.85} />
+                <span>Import Data</span>
+              </button>
+            ) : (
+              <div
+                style={{ animationDelay: '0ms' }}
+                className="floating-block-enter floating-menu-block px-4 py-2 rounded-2xl text-[11px] font-semibold uppercase tracking-wider opacity-85"
+              >
+                View-Only Access
+              </div>
+            )}
+
+            {SIDEBAR_MODULES.map((mod, idx) => {
+              const Icon = mod.icon;
+              const active = activeModule === mod.id;
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveModule(mod.id);
+                    setMenuOpen(false);
+                  }}
+                  style={{ animationDelay: `${Math.min(idx + 1, 12) * 18}ms` }}
+                  className={`floating-block-enter inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl text-[13px] transition-all duration-150 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'floating-menu-block-active font-semibold'
+                      : 'floating-menu-block font-medium'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0 opacity-85" strokeWidth={1.85} />
+                  <span>{mod.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </div>
 
-      {/* Primary Import Data Button (Host Only) */}
-      {canEdit ? (
-        <div className="p-3 border-b border-[#DDD9CE]">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveModule('import');
-              setMobileNavOpen(false);
-            }}
-            className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition-colors border cursor-pointer ${
-              activeModule === 'import'
-                ? 'bg-[#EFECE5] text-[#1C1C1A] border-[#1C1C1A]'
-                : 'bg-white text-[#1C1C1A] border-[#C6C1B5] hover:bg-[#EFECE5]'
-            }`}
-          >
-            Import Data
-          </button>
-        </div>
-      ) : (
-        <div className="px-4 py-2.5 border-b border-[#DDD9CE] bg-[#EFECE5]/60">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
-            View-Only Access
-          </div>
-          <div className="text-[11px] text-[#78756E] mt-0.5">
-            Uploads managed by host PC
-          </div>
-        </div>
-      )}
-
-      {/* Module Navigation List */}
-      <nav className="flex-1 overflow-y-auto divide-y divide-[#E7E3D9]" aria-label="Analysis Modules">
-        {SIDEBAR_MODULES.map((mod) => {
-          const Icon = mod.icon;
-          const active = activeModule === mod.id;
-          return (
+      {/* Main Content Area (Full Width) */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar: Floating Menu spacing + Logo + PIO ANALYSER | Settings / Share / Reset / Info */}
+        <header className="h-[74px] bg-[#FAF9F5] border-b border-[#C6C1B5] pl-[124px] sm:pl-[136px] pr-4 sm:pr-8 flex items-center justify-between gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
-              key={mod.id}
               type="button"
               onClick={() => {
-                setActiveModule(mod.id);
-                setMobileNavOpen(false);
+                setActiveModule(canEdit ? 'import' : 'product-info');
+                setMenuOpen(false);
               }}
-              className={`w-full text-left px-4 py-3 flex items-center gap-3 text-[13px] transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[#1C1C1A] text-[#F6F5F0] font-medium'
-                  : 'text-[#1C1C1A] hover:bg-[#EFECE5]'
-              }`}
+              className="hidden sm:flex items-center shrink-0 cursor-pointer"
+              aria-label={canEdit ? 'Return to Import Data' : 'Return to Product Info'}
             >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${active ? 'text-[#F6F5F0]' : 'text-[#5E5C56]'}`}
-                strokeWidth={1.75}
-              />
-              <span className="leading-snug">{mod.label}</span>
+              <PioHexLogo compact />
             </button>
-          );
-        })}
-      </nav>
-    </div>
-  );
-
-  return (
-    <div className="min-h-screen flex bg-[#F6F5F0] text-[#1C1C1A] app-shell">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[252px] shrink-0 sticky top-0 h-screen">
-        {sidebarContent}
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-[264px] h-full shadow-xl">{sidebarContent}</div>
-          <button
-            type="button"
-            className="flex-1 bg-[#1C1C1A]/40"
-            onClick={() => setMobileNavOpen(false)}
-            aria-label="Close navigation menu"
-          />
-        </div>
-      )}
-
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar matching Wireframe: PIO ANALYSER + Settings / Reset / Info */}
-        <header className="h-[74px] bg-[#FAF9F5] border-b border-[#C6C1B5] px-5 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen((v) => !v)}
-              className="lg:hidden p-2 rounded-lg border border-[#C6C1B5] bg-white text-[#1C1C1A] cursor-pointer"
-              aria-label="Open navigation menu"
-            >
-              {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-            </button>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-[0.08em] text-[#1C1C1A] whitespace-nowrap shrink-0">
+            <h1 className="text-lg sm:text-2xl font-bold tracking-[0.08em] text-[#1C1C1A] whitespace-nowrap shrink-0">
               PIO ANALYSER
             </h1>
           </div>
@@ -713,7 +716,7 @@ export default function App() {
         </header>
 
         {/* Sub-Toolbar: Module Title | Centered Enlarged Region & Store Filters | Active Default Chip */}
-        <div className="px-5 sm:px-8 pt-5 pb-3 space-y-3">
+        <div className="px-5 sm:px-8 pt-5 pb-3 space-y-3 max-w-[1600px] mx-auto w-full">
           <div className="grid grid-cols-1 xl:grid-cols-[1fr_auto_1fr] items-center gap-3.5">
             <div className="text-lg font-semibold text-[#1C1C1A] truncate">
               {MODULE_TITLES[activeModule]}
@@ -873,7 +876,7 @@ export default function App() {
         </div>
 
         {/* Active Module Viewport */}
-        <main className="flex-1 px-5 sm:px-8 pb-12 pt-2 max-w-[1440px] w-full">
+        <main className="flex-1 px-5 sm:px-8 pb-12 pt-2 max-w-[1600px] mx-auto w-full">
           {activeModule === 'import' && canEdit && (
             <ImportModule
               overview={overview}
