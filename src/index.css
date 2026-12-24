@@ -530,3 +530,251 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 98, 90, 0.55);
 }
+
+/* View on Map (Leaflet + Free OpenStreetMap / CARTO) */
+.pio-map-divicon {
+  background: transparent !important;
+  border: none !important;
+}
+
+.pio-map-region-bubble {
+  border-radius: 9999px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px;
+  background: rgba(15, 118, 110, 0.9);
+  color: #ffffff;
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.34), 0 2px 6px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+  font-family: var(--font-sans);
+  line-height: 1.15;
+}
+
+.pio-map-region-bubble:hover {
+  transform: scale(1.07);
+  box-shadow: 0 14px 32px rgba(15, 118, 110, 0.48), 0 4px 10px rgba(0, 0, 0, 0.26);
+}
+
+.pio-map-region-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pio-map-region-rev {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.pio-map-region-meta {
+  font-size: 10px;
+  opacity: 0.95;
+  margin-top: 1px;
+}
+
+.pio-map-region-sub {
+  font-size: 9px;
+  opacity: 0.82;
+  margin-top: 1px;
+}
+
+.pio-map-store-pin {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transform: translate(-8px, -8px);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pio-map-store-dot {
+  border-radius: 9999px;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+
+.pio-map-store-pin:hover .pio-map-store-dot {
+  transform: scale(1.22);
+}
+
+.pio-map-store-high .pio-map-store-dot {
+  background: #0f766e;
+}
+
+.pio-map-store-mid .pio-map-store-dot {
+  background: #b45309;
+}
+
+.pio-map-store-low .pio-map-store-dot {
+  background: #1c1c1a;
+}
+
+.pio-map-store-zero .pio-map-store-dot {
+  background: #9ca3af;
+}
+
+.pio-map-store-label {
+  display: inline-flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(28, 28, 26, 0.18);
+  border-radius: 8px;
+  padding: 2px 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  line-height: 1.15;
+  pointer-events: auto;
+}
+
+.pio-map-store-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #1c1c1a;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pio-map-store-stats {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.pio-map-popup .leaflet-popup-content-wrapper {
+  border-radius: 12px;
+  border: 1px solid #c6c1b5;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+  padding: 0;
+}
+
+.pio-map-popup .leaflet-popup-content {
+  margin: 12px 14px;
+  font-family: var(--font-sans);
+}
+
+.pio-map-popup-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1c1c1a;
+}
+
+.pio-map-popup-sub {
+  font-size: 11px;
+  color: #5e5c56;
+  margin-top: 1px;
+}
+
+.pio-map-popup-filter {
+  font-size: 10px;
+  font-weight: 600;
+  color: #0f766e;
+  margin-top: 5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f0fdfa;
+  display: inline-block;
+}
+
+.pio-map-popup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid #eceae2;
+}
+
+.pio-map-popup-k {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5e5c56;
+}
+
+.pio-map-popup-v {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #1c1c1a;
+}
+
+.pio-map-popup-coords {
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #78756e;
+}
+
+.pio-map-tooltip {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  border-radius: 8px;
+  padding: 6px 8px;
+  border: 1px solid #c6c1b5;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+}
+
+:root[data-theme="dark"] .pio-leaflet-host {
+  background: #0a0a0a;
+}
+
+:root[data-theme="dark"] .pio-map-store-low .pio-map-store-dot {
+  background: #e5e5e5;
+}
+
+:root[data-theme="dark"] .pio-map-store-label {
+  background: rgba(18, 18, 18, 0.94);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+:root[data-theme="dark"] .pio-map-store-title {
+  color: #f5f5f5;
+}
+
+:root[data-theme="dark"] .pio-map-store-stats {
+  color: #2dd4bf;
+}
+
+:root[data-theme="dark"] .pio-map-popup .leaflet-popup-content-wrapper,
+:root[data-theme="dark"] .pio-map-popup .leaflet-popup-tip,
+:root[data-theme="dark"] .pio-map-tooltip {
+  background: #141414;
+  color: #f5f5f5;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="dark"] .pio-map-popup-title,
+:root[data-theme="dark"] .pio-map-popup-v {
+  color: #f5f5f5;
+}
+
+:root[data-theme="dark"] .pio-map-popup-sub,
+:root[data-theme="dark"] .pio-map-popup-k,
+:root[data-theme="dark"] .pio-map-popup-coords {
+  color: #a3a3a3;
+}
+
+:root[data-theme="dark"] .pio-map-popup-grid {
+  border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-theme="dark"] .pio-map-popup-filter {
+  background: rgba(15, 118, 110, 0.28);
+  color: #2dd4bf;
+}
+

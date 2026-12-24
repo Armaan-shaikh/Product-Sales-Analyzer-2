@@ -39,6 +39,7 @@ export interface ListExportParams {
   issueCode?: string;
   coverDays?: number;
   urgentDays?: number;
+  maxDistanceKm?: number;
   status?: string;
 }
 
@@ -2272,6 +2273,7 @@ export async function buildListWorkbookBuffer(
         subCategory: params.subCategory,
         coverDays,
         urgentDays,
+        maxDistanceKm: params.maxDistanceKm,
         limit: 20000,
       });
 
@@ -2295,6 +2297,7 @@ export async function buildListWorkbookBuffer(
           'To Store Name',
           'To Region',
           'Same Region',
+          'Distance (km)',
           'Transfer Qty',
           'Unit Cost',
           'Transfer Value',
@@ -2323,6 +2326,7 @@ export async function buildListWorkbookBuffer(
           t.toStoreName,
           t.toRegion,
           t.sameRegion ? 'Yes' : 'Cross-Region',
+          t.distanceKm != null ? Number(t.distanceKm.toFixed(1)) : 'N/A',
           t.transferQty,
           t.unitCost,
           t.transferValue,

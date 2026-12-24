@@ -4212,6 +4212,233 @@ class AnalyticsStore {
       demand,
     };
   }
+
+  getAllStoreRefs(): Array<{
+    storeKey: string;
+    storeCode: string;
+    storeName: string;
+    region: string;
+  }> {
+    const map = new Map<
+      string,
+      { storeKey: string; storeCode: string; storeName: string; region: string }
+    >();
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        if (!map.has(st.storeKey)) {
+          map.set(st.storeKey, {
+            storeKey: st.storeKey,
+            storeCode: st.storeCode,
+            storeName: st.storeName,
+            region: st.region,
+          });
+        }
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => a.region.localeCompare(b.region) || a.storeName.localeCompare(b.storeName),
+    );
+  }
+
+  getMapRawStats(params: {
+    region?: string;
+    store?: string;
+    startDate?: string;
+    endDate?: string;
+    category?: string;
+    subCategory?: string;
+    productId?: string;
+  }): {
+    hasData: boolean;
+    dateRange: { min: string; max: string } | null;
+    categories: string[];
+    subCategories: string[];
+    products: Array<{
+      productId: string;
+      name: string;
+      category: string;
+      subCategory: string;
+      revenue: number;
+    }>;
+    productName: string | null;
+    isItemFiltered: boolean;
+    stores: Array<{
+      storeKey: string;
+      storeCode: string;
+      storeName: string;
+      region: string;
+      revenue: number;
+      orders: number;
+      quantity: number;
+    }>;
+  } {
+    const norm = normalizeScopeFilter(params);
+    const catFilter = params.category && params.category !== 'ALL' ? params.category : '';
+    const subCatFilter =
+      params.subCategory && params.subCategory !== 'ALL' ? params.subCategory : '';
+    const prodFilter = params.productId && params.productId !== 'ALL' ? params.productId : '';
+    const isItemFiltered = Boolean(catFilter || subCatFilter || prodFilter);
+
+    if (this.slices.size === 0) {
+      return {
+        hasData: false,
+        dateRange: null,
+        categories: [],
+        subCategories: [],
+        products: [],
+        productName: null,
+        isItemFiltered,
+        stores: [],
+      };
+    }
+
+    const categoriesSet = new Set<string>();
+    const subCategoriesSet = new Set<string>();
+    const storeMetaMap = new Map<
+      string,
+      { storeKey: string; storeCode: string; storeName: string; region: string }
+    >();
+    const prodMetaMap = new Map<
+      string,
+      { productId: string; name: string; category: string; subCategory: string; revenue: number }
+    >();
+    const storeAgg = new Map<string, { revenue: number; orders: number; quantity: number }>();
+
+    let minDate = '';
+    let maxDate = '';
+
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        if (!matchesScope(st.region, st.storeKey, norm)) continue;
+        if (!storeMetaMap.has(st.storeKey)) {
+          storeMetaMap.set(st.storeKey, {
+            storeKey: st.storeKey,
+            storeCode: st.storeCode,
+            storeName: st.storeName,
+            region: st.region,
+          });
+        }
+        if (!storeAgg.has(st.storeKey)) {
+          storeAgg.set(st.storeKey, { revenue: 0, orders: 0, quantity: 0 });
+        }
+      }
+
+      for (const p of slice.products.values()) {
+        if (p.category) categoriesSet.add(p.category);
+        if (!catFilter || p.category === catFilter) {
+          if (p.subCategory) subCategoriesSet.add(p.subCategory);
+        }
+        const existingP = prodMetaMap.get(p.productId);
+        if (!existingP) {
+          prodMetaMap.set(p.productId, {
+            productId: p.productId,
+            name: p.name,
+            category: p.category,
+            subCategory: p.subCategory,
+            revenue: 0,
+          });
+        }
+      }
+
+      if (!isItemFiltered) {
+        for (const ds of slice.dailyStoreStats.values()) {
+          if (!matchesScope(ds.region, ds.storeKey, norm)) continue;
+          if (!matchesDate(ds.date, norm.startDate, norm.endDate)) continue;
+          if (!minDate || ds.date < minDate) minDate = ds.date;
+          if (!maxDate || ds.date > maxDate) maxDate = ds.date;
+          let acc = storeAgg.get(ds.storeKey);
+          if (!acc) {
+            acc = { revenue: 0, orders: 0, quantity: 0 };
+            storeAgg.set(ds.storeKey, acc);
+          }
+          acc.revenue += ds.revenue;
+          acc.orders += ds.orders;
+          acc.quantity += ds.qty;
+        }
+      }
+
+      // Always scan dailyPS to accumulate product picker revenue & handle category/product filtering
+      const dps = slice.dailyPS;
+      const dateAllowed = new Uint8Array(dps.dateDict.length);
+      for (let d = 0; d < dps.dateDict.length; d++) {
+        dateAllowed[d] = matchesDate(dps.dateDict[d], norm.startDate, norm.endDate) ? 1 : 0;
+      }
+
+      for (let i = 0; i < dps.length; i++) {
+        const dIdx = dps.dateIdx[i];
+        if (dIdx >= 0 && !dateAllowed[dIdx]) continue;
+        const sIdx = dps.storeIdx[i];
+        const storeKey = dps.storeDict[sIdx];
+        const region = dps.regionDict[sIdx];
+        if (!matchesScope(region, storeKey, norm)) continue;
+
+        const productId = dps.productDict[dps.prodIdx[i]];
+        const pMeta = slice.products.get(productId);
+        const pCat = pMeta?.category || '';
+        const pSub = pMeta?.subCategory || '';
+
+        const catOk = !catFilter || pCat === catFilter;
+        const subOk = !subCatFilter || pSub === subCatFilter;
+        if (catOk && subOk) {
+          const pm = prodMetaMap.get(productId);
+          if (pm) pm.revenue += dps.revenue[i];
+        }
+
+        if (isItemFiltered) {
+          const prodOk = !prodFilter || productId === prodFilter;
+          if (!catOk || !subOk || !prodOk) continue;
+
+          if (dIdx >= 0) {
+            const dt = dps.dateDict[dIdx];
+            if (dt && (!minDate || dt < minDate)) minDate = dt;
+            if (dt && (!maxDate || dt > maxDate)) maxDate = dt;
+          }
+
+          let acc = storeAgg.get(storeKey);
+          if (!acc) {
+            acc = { revenue: 0, orders: 0, quantity: 0 };
+            storeAgg.set(storeKey, acc);
+          }
+          acc.revenue += dps.revenue[i];
+          acc.orders += dps.orders[i];
+          acc.quantity += dps.qty[i];
+        }
+      }
+    }
+
+    const stores = Array.from(storeMetaMap.values()).map((meta) => {
+      const agg = storeAgg.get(meta.storeKey) || { revenue: 0, orders: 0, quantity: 0 };
+      return {
+        storeKey: meta.storeKey,
+        storeCode: meta.storeCode,
+        storeName: meta.storeName,
+        region: meta.region,
+        revenue: Number(agg.revenue.toFixed(2)),
+        orders: agg.orders,
+        quantity: Number(agg.quantity.toFixed(3)),
+      };
+    });
+
+    stores.sort((a, b) => b.revenue - a.revenue);
+
+    const products = Array.from(prodMetaMap.values())
+      .filter((p) => (!catFilter || p.category === catFilter) && (!subCatFilter || p.subCategory === subCatFilter))
+      .map((p) => ({ ...p, revenue: Number(p.revenue.toFixed(2)) }))
+      .sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
+
+    const matchedProd = prodFilter ? prodMetaMap.get(prodFilter) : undefined;
+
+    return {
+      hasData: true,
+      dateRange: minDate && maxDate ? { min: minDate, max: maxDate } : null,
+      categories: Array.from(categoriesSet).sort((a, b) => a.localeCompare(b)),
+      subCategories: Array.from(subCategoriesSet).sort((a, b) => a.localeCompare(b)),
+      products,
+      productName: matchedProd?.name || null,
+      isItemFiltered,
+      stores,
+    };
+  }
 }
 
 export const analyticsStore = new AnalyticsStore();

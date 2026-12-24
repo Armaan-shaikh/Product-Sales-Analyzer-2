@@ -133,6 +133,7 @@ export function StockTransferModule({
   const [coverDays, setCoverDays] = useState<number>(30);
   const [customDaysInput, setCustomDaysInput] = useState<string>('30');
   const [urgentDays, setUrgentDays] = useState<number>(7);
+  const [maxDistanceKm, setMaxDistanceKm] = useState<number>(50);
   const [localStoreFilter, setLocalStoreFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>(defaultCategory);
   const [subCategoryFilter, setSubCategoryFilter] = useState<string>(defaultSubCategory);
@@ -230,6 +231,7 @@ export function StockTransferModule({
       subCategoryFilter,
       coverDays,
       urgentDays,
+      maxDistanceKm,
       statusFilter,
       debouncedSearch,
       pioFingerprint,
@@ -255,6 +257,7 @@ export function StockTransferModule({
           subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
           coverDays,
           urgentDays,
+          maxDistanceKm,
           status: statusFilter,
           search: debouncedSearch || undefined,
           limit: 500,
@@ -286,16 +289,17 @@ export function StockTransferModule({
       subCategoryFilter,
       coverDays,
       urgentDays,
+      maxDistanceKm,
       statusFilter,
       debouncedSearch,
       querySignature,
     ],
   );
 
-  // Only fetch when module is visible AND query/data signature actually changed
+  // Refresh when module becomes visible so newly uploaded map coordinates immediately update transfer suggestions
   useEffect(() => {
     if (!isActive) return;
-    void fetchAnalysis(false);
+    void fetchAnalysis(true);
   }, [isActive, fetchAnalysis]);
 
   // Periodically check for updated hourly stock snapshots while tab is active
@@ -1676,6 +1680,7 @@ export function StockTransferModule({
                     subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
                     coverDays,
                     urgentDays,
+                    maxDistanceKm,
                   }}
                 />
               )}
@@ -2248,20 +2253,58 @@ export function StockTransferModule({
           {/* TAB 2: INTERNAL TRANSFER PLAN */}
           {activeTab === 'transfers' && (
             <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-              <div className="p-4 border-b border-[#ECEAE2] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="p-4 border-b border-[#ECEAE2] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-sm font-semibold text-[#1C1C1A]">
                     Ready-to-Invoke Internal Stock Transfers ({data.snapshot.reportDate})
                   </h3>
                   <p className="text-xs text-[#5E5C56] mt-0.5">
-                    Matches red-flagged &amp; low-cover stores against central warehouses and
-                    overstocked donor stores (same region prioritized first) without dropping any
-                    donor store below its own {coverDays}-day target.
+                    {data.mapProximity?.hasLocations ? (
+                      <>
+                        Using your uploaded store coordinates — store-to-store transfers are
+                        strictly restricted to nearby stores within{' '}
+                        <strong className="text-[#0F766E]">
+                          {data.mapProximity.maxDistanceKm} km
+                        </strong>{' '}
+                        ({formatNumber(data.mapProximity.matchedStores)} stores mapped
+                        {data.mapProximity.filteredOutFarCount > 0
+                          ? ` · ${formatNumber(data.mapProximity.filteredOutFarCount)} far pair(s) skipped`
+                          : ''}
+                        ).
+                      </>
+                    ) : (
+                      <>
+                        Matches red-flagged &amp; low-cover stores against central warehouses and
+                        overstocked donor stores (same region prioritized first) without dropping any
+                        donor store below its own {coverDays}-day target. Upload coordinates in{' '}
+                        <strong>View on Map</strong> to restrict transfers to nearby stores only.
+                      </>
+                    )}
                   </p>
                 </div>
-                <div className="text-xs font-mono text-[#1C1C1A] tabular-nums shrink-0">
-                  {formatNumber(data.transferPlan.length)} transfer orders ·{' '}
-                  {formatCurrency(data.summary.totalTransferableValue, currencySymbol)}
+
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  {data.mapProximity?.hasLocations && (
+                    <div className="inline-flex items-center gap-1.5 text-xs">
+                      <span className="text-[#5E5C56] font-medium">Max Distance:</span>
+                      <select
+                        aria-label="Maximum distance for nearby internal transfers"
+                        value={maxDistanceKm}
+                        onChange={(e) => setMaxDistanceKm(Number(e.target.value))}
+                        className="px-2 py-1 rounded-lg bg-[#FAF9F5] border border-[#C6C1B5] text-[#1C1C1A] font-mono text-xs cursor-pointer focus:outline-none focus:border-[#1C1C1A]"
+                      >
+                        {[5, 10, 15, 25, 50, 100].map((km) => (
+                          <option key={km} value={km}>
+                            ≤ {km} km
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="text-xs font-mono text-[#1C1C1A] tabular-nums">
+                    {formatNumber(data.transferPlan.length)} transfer orders ·{' '}
+                    {formatCurrency(data.summary.totalTransferableValue, currencySymbol)}
+                  </div>
                 </div>
               </div>
 
@@ -2340,7 +2383,16 @@ export function StockTransferModule({
                               </div>
                               <div className="text-[11px] text-[#5E5C56] mt-0.5">
                                 {tr.fromSourceType} ({tr.fromRegion}) → {tr.toRegion}
-                                {!tr.sameRegion ? ' · Cross-Region' : ' · Same Region'}
+                                {tr.distanceKm != null ? (
+                                  <span className="font-mono font-semibold text-[#0F766E]">
+                                    {' '}
+                                    · {tr.distanceKm.toFixed(1)} km away
+                                  </span>
+                                ) : !tr.sameRegion ? (
+                                  ' · Cross-Region'
+                                ) : (
+                                  ' · Same Region'
+                                )}
                               </div>
                             </td>
 

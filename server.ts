@@ -12,6 +12,7 @@ import { quebusterSync } from './server/quebusterSync.ts';
 import { stockWatcher } from './server/stockWatcher.ts';
 import { jobManager, UPLOAD_DIR } from './server/ingest.ts';
 import { enqueueSampleDatasetJob } from './server/sampleData.ts';
+import { mapStore } from './server/mapStore.ts';
 import { stockJobManager, stockStore } from './server/stockStore.ts';
 import { analyticsStore } from './server/store.ts';
 
@@ -666,7 +667,7 @@ async function startServer() {
     }
     const snapshot = stockStore.updateReportDate(reportDate);
     if (!snapshot) {
-      res.status(404).json({ error: 'No Opening & Closing Stock report loaded.' });
+      res.status(404).json({ error: 'No Stock Management report loaded.' });
       return;
     }
     res.json({ snapshot });
@@ -688,6 +689,7 @@ async function startServer() {
         subCategory: qStr(req.query.subCategory),
         coverDays: qNum(req.query.coverDays, 30, 1, 365),
         urgentDays: qNum(req.query.urgentDays, 7, 1, 90),
+        maxDistanceKm: qNum(req.query.maxDistanceKm, 50, 1, 2000),
         status: qStr(req.query.status),
         search: qStr(req.query.search),
         limit: qNum(req.query.limit, 500, 25, 5000),
@@ -807,7 +809,7 @@ async function startServer() {
 
     const isStockList = STOCK_EXPORT_LISTS.has(listRaw);
     if (isStockList && listRaw !== 'stock-reviewed' && !stockStore.hasSnapshot()) {
-      res.status(400).json({ error: 'No Opening & Closing Stock report available to export.' });
+      res.status(400).json({ error: 'No Stock Management report available to export.' });
       return;
     }
     if (!isStockList && !analyticsStore.hasData()) {
@@ -865,6 +867,7 @@ async function startServer() {
         issueCode: qStr(req.query.issueCode),
         coverDays: qNum(req.query.coverDays, 30, 1, 365),
         urgentDays: qNum(req.query.urgentDays, 7, 1, 90),
+        maxDistanceKm: qNum(req.query.maxDistanceKm, 50, 1, 2000),
         status: qStr(req.query.status),
       });
 
@@ -878,6 +881,172 @@ async function startServer() {
     } catch {
       res.status(500).json({ error: 'Failed to generate Excel list export.' });
     }
+  });
+
+  // --- View on Map: Store Coordinates Upload & Regional/Store Revenue Analytics (Free OSM/CARTO) ---
+  app.get('/api/map/locations', (_req, res) => {
+    res.json(mapStore.getSummary());
+  });
+
+  app.get('/api/map/template', (_req, res) => {
+    const csv = mapStore.buildTemplateCsv();
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="store-coordinates-template.csv"');
+    res.send(csv);
+  });
+
+  app.post('/api/map/upload', requireHost, (req, res) => {
+    upload.single('file')(req, res, async (err) => {
+      if (err) {
+        res.status(400).json({ error: err.message || 'Coordinate file upload failed.' });
+        return;
+      }
+      const file = req.file as Express.Multer.File | undefined;
+      if (!file) {
+        res.status(400).json({ error: 'No coordinate file uploaded.' });
+        return;
+      }
+      try {
+        const result = await mapStore.ingestFile(file.path, file.originalname);
+        await fs.promises.unlink(file.path).catch(() => {});
+        if (!result.ok) {
+          res.status(400).json({ error: result.error });
+          return;
+        }
+        stockStore.notifyMapLocationsChanged();
+        res.json({ summary: result.summary });
+      } catch {
+        await fs.promises.unlink(file.path).catch(() => {});
+        res.status(500).json({ error: 'Failed to process store coordinates file.' });
+      }
+    });
+  });
+
+  app.delete('/api/map/locations', requireHost, (_req, res) => {
+    mapStore.reset();
+    stockStore.notifyMapLocationsChanged();
+    res.json({ cleared: true });
+  });
+
+  app.get('/api/map/analytics', (req, res) => {
+    const region = qStr(req.query.region) || 'ALL';
+    const store = qStr(req.query.store) || 'ALL';
+    const startDate = qDate(req.query.startDate);
+    const endDate = qDate(req.query.endDate);
+    const category = qStr(req.query.category) || 'ALL';
+    const subCategory = qStr(req.query.subCategory) || 'ALL';
+    const productId = qStr(req.query.productId) || 'ALL';
+
+    const locationsSummary = mapStore.getSummary();
+    const raw = analyticsStore.getMapRawStats({
+      region,
+      store,
+      startDate,
+      endDate,
+      category,
+      subCategory,
+      productId,
+    });
+
+    const totalRevenue = raw.stores.reduce((sum, s) => sum + s.revenue, 0);
+    const totalOrders = raw.stores.reduce((sum, s) => sum + s.orders, 0);
+    const totalQuantity = raw.stores.reduce((sum, s) => sum + s.quantity, 0);
+
+    const regionAcc = new Map<
+      string,
+      {
+        region: string;
+        storeCount: number;
+        mappedStoreCount: number;
+        latSum: number;
+        lngSum: number;
+        revenue: number;
+        orders: number;
+        quantity: number;
+      }
+    >();
+
+    const stores = raw.stores.map((s) => {
+      const coord = mapStore.getCoordsForStoreKey(s.storeKey);
+      const hasCoords = Boolean(coord);
+
+      let r = regionAcc.get(s.region);
+      if (!r) {
+        r = {
+          region: s.region,
+          storeCount: 0,
+          mappedStoreCount: 0,
+          latSum: 0,
+          lngSum: 0,
+          revenue: 0,
+          orders: 0,
+          quantity: 0,
+        };
+        regionAcc.set(s.region, r);
+      }
+      r.storeCount += 1;
+      r.revenue += s.revenue;
+      r.orders += s.orders;
+      r.quantity += s.quantity;
+      if (coord) {
+        r.mappedStoreCount += 1;
+        r.latSum += coord.latitude;
+        r.lngSum += coord.longitude;
+      }
+
+      return {
+        ...s,
+        latitude: coord ? coord.latitude : null,
+        longitude: coord ? coord.longitude : null,
+        hasCoords,
+        sharePct: totalRevenue > 0 ? Number(((s.revenue / totalRevenue) * 100).toFixed(2)) : 0,
+      };
+    });
+
+    const regions = Array.from(regionAcc.values())
+      .map((r) => ({
+        region: r.region,
+        storeCount: r.storeCount,
+        mappedStoreCount: r.mappedStoreCount,
+        latitude: r.mappedStoreCount > 0 ? Number((r.latSum / r.mappedStoreCount).toFixed(6)) : null,
+        longitude: r.mappedStoreCount > 0 ? Number((r.lngSum / r.mappedStoreCount).toFixed(6)) : null,
+        revenue: Number(r.revenue.toFixed(2)),
+        orders: r.orders,
+        quantity: Number(r.quantity.toFixed(3)),
+        sharePct: totalRevenue > 0 ? Number(((r.revenue / totalRevenue) * 100).toFixed(2)) : 0,
+      }))
+      .sort((a, b) => b.revenue - a.revenue);
+
+    const mappedStores = stores.filter((s) => s.hasCoords).length;
+
+    res.json({
+      hasData: raw.hasData,
+      hasLocations: locationsSummary.hasLocations,
+      locationsSummary,
+      dateRange: raw.dateRange,
+      filtersApplied: {
+        region,
+        store,
+        category,
+        subCategory,
+        productId,
+        productName: raw.productName,
+        isItemFiltered: raw.isItemFiltered,
+      },
+      categories: raw.categories,
+      subCategories: raw.subCategories,
+      products: raw.products.slice(0, 1500),
+      totals: {
+        revenue: Number(totalRevenue.toFixed(2)),
+        orders: totalOrders,
+        quantity: Number(totalQuantity.toFixed(3)),
+        stores: stores.length,
+        mappedStores,
+        regions: regions.length,
+      },
+      regions,
+      stores,
+    });
   });
 
   // --- Analytics Endpoints ---

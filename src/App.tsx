@@ -7,6 +7,7 @@ import {
   CalendarRange,
   Compass,
   Info,
+  Map as MapIcon,
   MapPin,
   MoreVertical,
   PieChart,
@@ -51,6 +52,7 @@ import { PredictionModule } from './components/PredictionModule.tsx';
 import { RecommendationModule } from './components/RecommendationModule.tsx';
 import { CoverDaysModule } from './components/CoverDaysModule.tsx';
 import { StockTransferModule } from './components/StockTransferModule.tsx';
+import { ViewOnMapModule } from './components/ViewOnMapModule.tsx';
 
 const SIDEBAR_MODULES: Array<{
   id: ModuleId;
@@ -68,7 +70,8 @@ const SIDEBAR_MODULES: Array<{
   { id: 'prediction', label: 'Prediction', icon: TrendingUp },
   { id: 'recommendation', label: 'Recommendation', icon: Compass },
   { id: 'cover-days', label: 'Cover Days Requirement', icon: CalendarRange },
-  { id: 'stock-transfer', label: 'Opening & Closing Stock', icon: ArrowLeftRight },
+  { id: 'stock-transfer', label: 'Stock Management', icon: ArrowLeftRight },
+  { id: 'view-on-map', label: 'View on Map', icon: MapIcon },
 ];
 
 const MODULE_TITLES: Record<ModuleId, string> = {
@@ -84,7 +87,8 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   prediction: 'Sales Prediction',
   recommendation: 'Stock Recommendation',
   'cover-days': 'Cover Days Requirement',
-  'stock-transfer': 'Opening & Closing Stock & Internal Transfers',
+  'stock-transfer': 'Stock Management',
+  'view-on-map': 'View on Map',
 };
 
 const MAX_CLIENT_FILE_BYTES = 300 * 1024 * 1024;
@@ -898,6 +902,7 @@ export default function App() {
 
           {activeModule !== 'import' &&
             activeModule !== 'stock-transfer' &&
+            activeModule !== 'view-on-map' &&
             (!hasData || !overview) && (
               <EmptyDataState
                 title={
@@ -1064,6 +1069,21 @@ export default function App() {
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
+            />
+          )}
+
+          {activeModule === 'view-on-map' && (
+            <ViewOnMapModule
+              overview={overview}
+              canEdit={canEdit}
+              region={region}
+              store={store}
+              startDate={startDate}
+              endDate={endDate}
+              currencySymbol={settings.currencySymbol}
+              theme={settings.theme || 'paper'}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
             />

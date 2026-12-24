@@ -11,7 +11,8 @@ export type ModuleId =
   | 'prediction'
   | 'recommendation'
   | 'cover-days'
-  | 'stock-transfer';
+  | 'stock-transfer'
+  | 'view-on-map';
 
 export interface SchemaValidationResult {
   matchedColumns: string[];
@@ -787,6 +788,7 @@ export interface InternalTransferSuggestion {
   transferQty: number;
   unitCost: number;
   transferValue: number;
+  distanceKm?: number | null;
   reason: string;
 }
 
@@ -896,6 +898,13 @@ export interface StockTransferResponse {
   deadStock: DeadStockProduct[];
   totalDeadStockCount: number;
   reviewedItems: ReviewedStockItem[];
+  mapProximity?: {
+    hasLocations: boolean;
+    matchedStores: number;
+    maxDistanceKm: number;
+    nearbyTransfersCount: number;
+    filteredOutFarCount: number;
+  };
 }
 
 export interface TimingAnalysisResponse {
@@ -1040,4 +1049,94 @@ export type ExportListId =
   | 'stock-full-snapshot'
   | 'stock-dead-stock'
   | 'stock-reviewed';
+
+export interface StoreLocationRecord {
+  id: string;
+  storeCode: string;
+  storeName: string;
+  region: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface MapLocationsSummary {
+  hasLocations: boolean;
+  fileName: string | null;
+  uploadedAt: string | null;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  matchedSalesStoreCount: number;
+  totalSalesStoreCount: number;
+  missingSalesStores: Array<{
+    storeKey: string;
+    storeCode: string;
+    storeName: string;
+    region: string;
+  }>;
+  unmatchedUploadRows: StoreLocationRecord[];
+}
+
+export interface MapRegionPoint {
+  region: string;
+  storeCount: number;
+  mappedStoreCount: number;
+  latitude: number | null;
+  longitude: number | null;
+  revenue: number;
+  orders: number;
+  quantity: number;
+  sharePct: number;
+}
+
+export interface MapStorePoint {
+  storeKey: string;
+  storeCode: string;
+  storeName: string;
+  region: string;
+  latitude: number | null;
+  longitude: number | null;
+  hasCoords: boolean;
+  revenue: number;
+  orders: number;
+  quantity: number;
+  sharePct: number;
+}
+
+export interface MapProductOption {
+  productId: string;
+  name: string;
+  category: string;
+  subCategory: string;
+  revenue: number;
+}
+
+export interface MapAnalyticsResponse {
+  hasData: boolean;
+  hasLocations: boolean;
+  locationsSummary: MapLocationsSummary;
+  dateRange: { min: string; max: string } | null;
+  filtersApplied: {
+    region: string;
+    store: string;
+    category: string;
+    subCategory: string;
+    productId: string;
+    productName: string | null;
+    isItemFiltered: boolean;
+  };
+  categories: string[];
+  subCategories: string[];
+  products: MapProductOption[];
+  totals: {
+    revenue: number;
+    orders: number;
+    quantity: number;
+    stores: number;
+    mappedStores: number;
+    regions: number;
+  };
+  regions: MapRegionPoint[];
+  stores: MapStorePoint[];
+}
 

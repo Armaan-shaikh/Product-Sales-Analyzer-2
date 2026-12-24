@@ -18,6 +18,7 @@ import type {
   StockTransferResponse,
 } from '../src/types/pio.ts';
 import { isClosedStoreName } from './schema.ts';
+import { mapStore } from './mapStore.ts';
 import { analyticsStore, type StoreMeta } from './store.ts';
 
 const MERGED_PISTA_CANONICAL_KEY = '__MERGED_PISTA_CALIFORNIA_AKBARI__';
@@ -813,6 +814,7 @@ function sanitizeIsoDate(raw?: string): string {
 }
 
 interface DonorPoolEntry {
+  storeKey: string;
   sourceId: string;
   sourceName: string;
   sourceType: string;
@@ -839,6 +841,13 @@ interface EvaluatedStockCache {
   subCategoriesAll: string[];
   subCategoriesByCategory: Map<string, string[]>;
   snapshotOverrides?: Partial<StockSnapshotMeta>;
+  mapProximity: {
+    hasLocations: boolean;
+    matchedStores: number;
+    maxDistanceKm: number;
+    nearbyTransfersCount: number;
+    filteredOutFarCount: number;
+  };
 }
 
 const STATUS_SORT_ORDER: Record<StockAlertStatus, number> = {
@@ -1076,6 +1085,10 @@ class StockStore {
     return this.meta ? { ...this.meta } : null;
   }
 
+  public notifyMapLocationsChanged() {
+    this.invalidateCaches();
+  }
+
   private invalidateCaches() {
     this.stockVersion += 1;
     this.evaluatedCache = null;
@@ -1254,6 +1267,7 @@ class StockStore {
     urgentDays: number,
     startDate?: string,
     endDate?: string,
+    maxDistanceKm = 50,
   ): EvaluatedStockCache {
     let sDate = startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate.trim()) ? startDate.trim() : '';
     let eDate = endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim()) ? endDate.trim() : '';
@@ -1263,7 +1277,8 @@ class StockStore {
       eDate = tmp;
     }
     const pioVersion = analyticsStore.getDataVersion();
-    const cacheKey = `${this.stockVersion}|${pioVersion}|${coverDays}|${urgentDays}|${sDate}|${eDate}`;
+    const mapVersion = mapStore.getVersion();
+    const cacheKey = `${this.stockVersion}|${pioVersion}|${mapVersion}|${coverDays}|${urgentDays}|${sDate}|${eDate}|${maxDistanceKm}`;
     if (this.evaluatedCache && this.evaluatedCache.cacheKey === cacheKey) {
       return this.evaluatedCache;
     }
@@ -1882,6 +1897,7 @@ class StockStore {
 
       if (surplusQty > 0 && (status === 'OVERSTOCK_DONOR' || status === 'NO_SALES_STOCK')) {
         pushDonor(rec.productId, {
+          storeKey,
           sourceId: storeId,
           sourceName: storeName,
           sourceType: rec.sourceType || 'STORE',
@@ -2121,6 +2137,11 @@ class StockStore {
         return b.shortageCost - a.shortageCost;
       });
 
+    const hasMapLocations = mapStore.hasLocations();
+    const matchedMapStoresCount = hasMapLocations ? mapStore.getMatchedSalesStoreCount() : 0;
+    let filteredOutFarPairs = 0;
+    let nearbyTransfersCount = 0;
+
     const allTransfers: InternalTransferSuggestion[] = [];
     let transferSeq = 1;
 
@@ -2128,27 +2149,58 @@ class StockStore {
       const pool = donorPoolsByProduct.get(row.productId);
       let remainingNeed = row.shortageQty;
       let totalAllocatedForRow = 0;
+      const recipCoord = hasMapLocations
+        ? mapStore.getCoordsForRef({
+            storeKey: row.storeKey,
+            storeCode: row.storeId,
+            storeName: row.storeName,
+          })
+        : null;
 
       if (pool && pool.length > 0) {
-        const candidates = pool
-          .filter(
-            (d) =>
-              d.remainingSurplus > 0.01 &&
-              d.sourceName !== row.storeName &&
-              d.sourceId !== row.storeId,
-          )
-          .sort((a, b) => {
-            const aSameReg = a.region === row.region && row.region !== 'Unmapped' ? 1 : 0;
-            const bSameReg = b.region === row.region && row.region !== 'Unmapped' ? 1 : 0;
-            const aScore = (a.isWarehouse ? 4 : 0) + (aSameReg ? 2 : 0);
-            const bScore = (b.isWarehouse ? 4 : 0) + (bSameReg ? 2 : 0);
-            if (aScore !== bScore) return bScore - aScore;
-            return b.remainingSurplus - a.remainingSurplus;
-          });
+        const candidatesWithDist: Array<{ donor: DonorPoolEntry; distanceKm: number | null }> = [];
+        for (const d of pool) {
+          if (d.remainingSurplus <= 0.01) continue;
+          if (d.sourceName === row.storeName || d.sourceId === row.storeId) continue;
+
+          let distanceKm: number | null = null;
+          if (hasMapLocations && recipCoord) {
+            distanceKm = mapStore.getDistanceBetweenStores(
+              { storeKey: d.storeKey, storeCode: d.sourceId, storeName: d.sourceName },
+              { storeKey: row.storeKey, storeCode: row.storeId, storeName: row.storeName },
+            );
+            // When lat/lng file is uploaded, restrict store-to-store transfers strictly to nearby stores within maxDistanceKm
+            if (!d.isWarehouse) {
+              if (distanceKm === null || distanceKm > maxDistanceKm) {
+                filteredOutFarPairs += 1;
+                continue;
+              }
+            }
+          }
+          candidatesWithDist.push({ donor: d, distanceKm });
+        }
+
+        candidatesWithDist.sort((a, b) => {
+          // Prioritize central warehouses first
+          if (a.donor.isWarehouse !== b.donor.isWarehouse) {
+            return a.donor.isWarehouse ? -1 : 1;
+          }
+          // When coordinates are available, strictly prefer the closest store first
+          if (a.distanceKm !== null && b.distanceKm !== null && a.distanceKm !== b.distanceKm) {
+            return a.distanceKm - b.distanceKm;
+          }
+          if (a.distanceKm !== null && b.distanceKm === null) return -1;
+          if (a.distanceKm === null && b.distanceKm !== null) return 1;
+
+          const aSameReg = a.donor.region === row.region && row.region !== 'Unmapped' ? 1 : 0;
+          const bSameReg = b.donor.region === row.region && row.region !== 'Unmapped' ? 1 : 0;
+          if (aSameReg !== bSameReg) return bSameReg - aSameReg;
+          return b.donor.remainingSurplus - a.donor.remainingSurplus;
+        });
 
         let recipientRunningStock = Math.max(0, row.stockClosing);
 
-        for (const donor of candidates) {
+        for (const { donor, distanceKm } of candidatesWithDist) {
           if (remainingNeed <= 0.01) break;
           const rawTake = Math.min(remainingNeed, donor.remainingSurplus);
           const takeQty = isDecimalUnit(row.unit)
@@ -2185,6 +2237,10 @@ class StockStore {
 
           const unitCost = row.avgCostPrice > 0 ? row.avgCostPrice : donor.unitCost;
           const sameRegion = donor.region === row.region && row.region !== 'Unmapped';
+          const distLabel = distanceKm !== null ? ` (${distanceKm.toFixed(1)} km away)` : '';
+          if (distanceKm !== null && distanceKm <= maxDistanceKm) {
+            nearbyTransfersCount += 1;
+          }
 
           allTransfers.push({
             transferId: `TRF-${String(transferSeq++).padStart(4, '0')}`,
@@ -2213,9 +2269,10 @@ class StockStore {
             transferQty: takeQty,
             unitCost: Number(unitCost.toFixed(2)),
             transferValue: Number((takeQty * unitCost).toFixed(2)),
+            distanceKm,
             reason: donor.isWarehouse
-              ? `Dispatch ${formatQtyShort(takeQty, row.unit)} from ${donor.sourceName} to lift ${row.storeName} from ${recipBeforeDays}d to ${recipAfterDays}d cover.`
-              : `Rebalance ${formatQtyShort(takeQty, row.unit)} from ${donor.sourceName} (${donorCoverBefore !== null ? `${donorCoverBefore}d → ${donorCoverAfter}d cover` : 'idle stock'}) to lift ${row.storeName} from ${recipBeforeDays}d to ${recipAfterDays}d cover.`,
+              ? `Dispatch ${formatQtyShort(takeQty, row.unit)} from ${donor.sourceName}${distLabel} to lift ${row.storeName} from ${recipBeforeDays}d to ${recipAfterDays}d cover.`
+              : `Rebalance ${formatQtyShort(takeQty, row.unit)} from nearby ${donor.sourceName}${distLabel} (${donorCoverBefore !== null ? `${donorCoverBefore}d → ${donorCoverAfter}d cover` : 'idle stock'}) to lift ${row.storeName} from ${recipBeforeDays}d to ${recipAfterDays}d cover.`,
           });
 
           // Cap at 2 donor splits per store-SKU to keep transfer orders operational
@@ -2381,6 +2438,13 @@ class StockStore {
       subCategoriesAll,
       subCategoriesByCategory,
       snapshotOverrides,
+      mapProximity: {
+        hasLocations: hasMapLocations,
+        matchedStores: matchedMapStoresCount,
+        maxDistanceKm,
+        nearbyTransfersCount,
+        filteredOutFarCount: filteredOutFarPairs,
+      },
     };
 
     this.evaluatedCache = built;
@@ -2397,6 +2461,7 @@ class StockStore {
     subCategory?: string;
     coverDays?: number;
     urgentDays?: number;
+    maxDistanceKm?: number;
     status?: string;
     search?: string;
     limit?: number;
@@ -2405,6 +2470,7 @@ class StockStore {
     const urgentDays = Math.round(
       Math.min(Math.max(1, coverDays - 1), Math.max(1, params.urgentDays ?? 7)),
     );
+    const maxDistanceKm = Math.round(Math.min(2000, Math.max(1, params.maxDistanceKm ?? 50)));
     const limit = Math.min(20000, Math.max(25, params.limit ?? 500));
 
     let sDate =
@@ -2469,7 +2535,7 @@ class StockStore {
     const statusFilter = params.status && params.status !== 'ALL' ? params.status : undefined;
     const searchLower = params.search ? params.search.trim().toLowerCase() : '';
 
-    const evaluated = this.getOrBuildEvaluatedCache(coverDays, urgentDays, sDate, eDate);
+    const evaluated = this.getOrBuildEvaluatedCache(coverDays, urgentDays, sDate, eDate, maxDistanceKm);
 
     const queryKey = `${evaluated.cacheKey}|${regionFilter || ''}|${storeFilter || ''}|${categoryFilter || ''}|${subCategoryFilter || ''}|${statusFilter || ''}|${searchLower}|${limit}`;
     const cachedResponse = this.queryCache.get(queryKey);
@@ -2755,6 +2821,7 @@ class StockStore {
       deadStock,
       totalDeadStockCount,
       reviewedItems,
+      mapProximity: evaluated.mapProximity,
     };
 
     // Keep bounded LRU cache of last 16 filter combinations for instant switching

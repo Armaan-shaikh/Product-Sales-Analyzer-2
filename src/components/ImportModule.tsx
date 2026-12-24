@@ -130,8 +130,8 @@ const MODULE_LAUNCHERS: Array<{
   },
   {
     id: 'stock-transfer',
-    title: 'Opening & Closing Stock & Internal Transfers',
-    description: 'Upload a single-day stock sheet, pick its date, flag low-stock stores in red, and plan store-to-store transfers.',
+    title: 'Stock Management',
+    description: 'Upload a stock sheet, flag low-stock stores in red, and plan nearby store-to-store transfers.',
     icon: ArrowLeftRight,
     fullWidth: true,
   },

@@ -1007,11 +1007,18 @@ const MODULE_GUIDE_GROUPS: Array<{
         whenToUse: 'Use when placing supplier orders or setting target stock levels.',
       },
       {
-        name: 'Opening & Closing Stock',
+        name: 'Stock Management',
         icon: ArrowLeftRight,
         summary:
-          'Compares your live store stock report against actual daily sales to flag urgent low-stock items (Immediate Transfer in red) and items that need attention soon. It suggests moving extra stock from warehouses or overstocked stores, tracks Dead Stock (zero everywhere), and lets you mark flagged items as Review Done with a required remark so they move into a separate Reviewed Stock section.',
+          'Compares your live store stock report against actual daily sales to flag urgent low-stock items (Immediate Transfer in red) and items that need attention soon. It suggests moving extra stock from warehouses or overstocked stores (restricted to nearby stores when you upload store coordinates in View on Map), tracks Dead Stock (zero everywhere), and lets you mark flagged items as Review Done with a required remark so they move into a separate Reviewed Stock section.',
         whenToUse: 'Use every day to prevent stockouts, plan store-to-store transfers, and track items your team has already checked.',
+      },
+      {
+        name: 'View on Map',
+        icon: MapPin,
+        summary:
+          'Lets you upload a CSV or Excel file with each store’s latitude and longitude on a free interactive map. Zoom out to see total revenue and bill counts for each region, or click a region / zoom in to inspect every individual store. Filter by category, sub-category, or a specific product to see sales just for that item. Uploading coordinates also automatically restricts Stock Management internal transfers to nearby stores only.',
+        whenToUse: 'Use to see where your sales are strongest geographically and to plan short-distance store transfers.',
       },
     ],
   },
