@@ -85,6 +85,8 @@ function isValidLatLng(lat: number | null, lng: number | null): lat is number {
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
   // Reject obvious empty placeholder (0, 0) coordinates
   if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
+  // Reject copy-paste typos where latitude was accidentally pasted into longitude (e.g., 17.484, 17.484)
+  if (Math.abs(lat - lng) < 0.0001) return false;
   return true;
 }
 

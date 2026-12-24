@@ -4261,6 +4261,7 @@ class AnalyticsStore {
       revenue: number;
     }>;
     productName: string | null;
+    productUnit: string | null;
     isItemFiltered: boolean;
     stores: Array<{
       storeKey: string;
@@ -4287,6 +4288,7 @@ class AnalyticsStore {
         subCategories: [],
         products: [],
         productName: null,
+        productUnit: null,
         isItemFiltered,
         stores: [],
       };
@@ -4300,7 +4302,7 @@ class AnalyticsStore {
     >();
     const prodMetaMap = new Map<
       string,
-      { productId: string; name: string; category: string; subCategory: string; revenue: number }
+      { productId: string; name: string; category: string; subCategory: string; unit: string; revenue: number }
     >();
     const storeAgg = new Map<string, { revenue: number; orders: number; quantity: number }>();
 
@@ -4335,6 +4337,7 @@ class AnalyticsStore {
             name: p.name,
             category: p.category,
             subCategory: p.subCategory,
+            unit: p.unit || '',
             revenue: 0,
           });
         }
@@ -4423,7 +4426,7 @@ class AnalyticsStore {
 
     const products = Array.from(prodMetaMap.values())
       .filter((p) => (!catFilter || p.category === catFilter) && (!subCatFilter || p.subCategory === subCatFilter))
-      .map((p) => ({ ...p, revenue: Number(p.revenue.toFixed(2)) }))
+      .map(({ unit: _u, ...rest }) => ({ ...rest, revenue: Number(rest.revenue.toFixed(2)) }))
       .sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
 
     const matchedProd = prodFilter ? prodMetaMap.get(prodFilter) : undefined;
@@ -4435,6 +4438,7 @@ class AnalyticsStore {
       subCategories: Array.from(subCategoriesSet).sort((a, b) => a.localeCompare(b)),
       products,
       productName: matchedProd?.name || null,
+      productUnit: matchedProd?.unit || null,
       isItemFiltered,
       stores,
     };

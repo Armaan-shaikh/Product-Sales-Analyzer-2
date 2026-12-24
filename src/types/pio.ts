@@ -1123,6 +1123,7 @@ export interface MapAnalyticsResponse {
     subCategory: string;
     productId: string;
     productName: string | null;
+    productUnit?: string | null;
     isItemFiltered: boolean;
   };
   categories: string[];

@@ -531,39 +531,77 @@
   background: rgba(100, 98, 90, 0.55);
 }
 
-/* View on Map (Leaflet + Free OpenStreetMap / CARTO) */
+/* View on Map (Leaflet + Free Esri / OpenStreetMap) */
 .pio-map-divicon {
   background: transparent !important;
   border: none !important;
 }
 
-.pio-map-region-bubble {
-  border-radius: 9999px;
+.pio-map-region-pin {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -100%);
+  transform-origin: 50% 100%;
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+  font-family: var(--font-sans);
+  filter: drop-shadow(0 8px 18px rgba(15, 118, 110, 0.34)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
+}
+
+.pio-map-region-pin:hover {
+  transform: translate(-50%, calc(-100% - 4px)) scale(1.05);
+  z-index: 900 !important;
+  filter: drop-shadow(0 12px 24px rgba(15, 118, 110, 0.45)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
+}
+
+.pio-map-region-card {
+  position: relative;
+  min-width: 112px;
+  max-width: 168px;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 8px;
-  background: rgba(15, 118, 110, 0.9);
+  padding: 7px 11px;
+  background: #0f766e;
   color: #ffffff;
-  border: 3px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.34), 0 2px 6px rgba(0, 0, 0, 0.22);
-  cursor: pointer;
-  transition: transform 140ms ease, box-shadow 140ms ease;
-  font-family: var(--font-sans);
-  line-height: 1.15;
+  border: 2px solid rgba(255, 255, 255, 0.94);
+  line-height: 1.2;
 }
 
-.pio-map-region-bubble:hover {
-  transform: scale(1.07);
-  box-shadow: 0 14px 32px rgba(15, 118, 110, 0.48), 0 4px 10px rgba(0, 0, 0, 0.26);
+.pio-map-region-lg .pio-map-region-card {
+  min-width: 128px;
+  padding: 8px 13px;
+}
+
+.pio-map-region-sm .pio-map-region-card {
+  min-width: 104px;
+  padding: 6px 10px;
+}
+
+.pio-map-region-tip {
+  position: relative;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  margin-top: -7px;
+  margin-bottom: 2px;
+  background: #0f766e;
+  border-right: 2px solid rgba(255, 255, 255, 0.94);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.94);
+  transform: rotate(45deg);
+  border-bottom-right-radius: 2px;
+  flex-shrink: 0;
 }
 
 .pio-map-region-name {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -572,21 +610,36 @@
 
 .pio-map-region-rev {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   margin-top: 2px;
+  white-space: nowrap;
 }
 
 .pio-map-region-meta {
   font-size: 10px;
   opacity: 0.95;
   margin-top: 1px;
+  white-space: nowrap;
+}
+
+.pio-map-region-qty {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  white-space: nowrap;
 }
 
 .pio-map-region-sub {
   font-size: 9px;
   opacity: 0.82;
-  margin-top: 1px;
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 .pio-map-store-pin {
@@ -731,6 +784,22 @@
 
 :root[data-theme="dark"] .pio-leaflet-host {
   background: #0a0a0a;
+}
+
+:root[data-theme="dark"] .pio-map-region-pin {
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.65));
+}
+
+:root[data-theme="dark"] .pio-map-region-card,
+:root[data-theme="dark"] .pio-map-region-tip {
+  background: #141414;
+  border-color: #2dd4bf;
+  color: #f5f5f5;
+}
+
+:root[data-theme="dark"] .pio-map-region-qty {
+  background: rgba(45, 212, 191, 0.2);
+  color: #2dd4bf;
 }
 
 :root[data-theme="dark"] .pio-map-store-low .pio-map-store-dot {

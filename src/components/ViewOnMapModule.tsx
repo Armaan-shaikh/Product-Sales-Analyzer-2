@@ -309,6 +309,14 @@ export function ViewOnMapModule({
     layer.clearLayers();
 
     const isFiltered = data.filtersApplied.isItemFiltered;
+    const isSpecificProduct = Boolean(
+      data.filtersApplied.productId &&
+        data.filtersApplied.productId !== 'ALL' &&
+        data.filtersApplied.productName,
+    );
+    const productUnit = data.filtersApplied.productUnit || '';
+    const formatQty = (q: number) =>
+      `${formatNumber(q, Number.isInteger(q) ? 0 : q < 10 ? 2 : 1)}${productUnit ? ` ${productUnit}` : ''}`;
     const filterTitle =
       data.filtersApplied.productName ||
       (data.filtersApplied.subCategory !== 'ALL' ? data.filtersApplied.subCategory : '') ||
@@ -319,26 +327,36 @@ export function ViewOnMapModule({
       const maxRev = Math.max(1, ...mappedRegions.map((r) => r.revenue));
       for (const r of mappedRegions) {
         const ratio = Math.max(0, Math.min(1, r.revenue / maxRev));
-        const size = Math.round(92 + ratio * 46);
+        const scaleClass =
+          ratio >= 0.65
+            ? 'pio-map-region-lg'
+            : ratio >= 0.3
+              ? 'pio-map-region-md'
+              : 'pio-map-region-sm';
         const revShort = compactMoney(r.revenue, currencySymbol);
         const regionLabel = escapeHtml(r.region);
         const billsText = formatNumber(r.orders);
+        const qtyText = formatQty(r.quantity);
         const storeText = `${r.mappedStoreCount}${r.mappedStoreCount !== r.storeCount ? `/${r.storeCount}` : ''} stores`;
 
         const html = `
-          <div class="pio-map-region-bubble" style="width:${size}px;min-height:${size}px;">
-            <div class="pio-map-region-name">${regionLabel}</div>
-            <div class="pio-map-region-rev">${escapeHtml(revShort)}</div>
-            <div class="pio-map-region-meta">${escapeHtml(billsText)} bills</div>
-            <div class="pio-map-region-sub">${escapeHtml(storeText)}</div>
+          <div class="pio-map-region-pin ${scaleClass}">
+            <div class="pio-map-region-card">
+              <div class="pio-map-region-name">${regionLabel}</div>
+              <div class="pio-map-region-rev">${escapeHtml(revShort)}</div>
+              <div class="pio-map-region-meta">${escapeHtml(billsText)} bills</div>
+              ${isSpecificProduct ? `<div class="pio-map-region-qty">Qty: ${escapeHtml(qtyText)}</div>` : ''}
+              <div class="pio-map-region-sub">${escapeHtml(storeText)}</div>
+            </div>
+            <div class="pio-map-region-tip"></div>
           </div>
         `;
 
         const icon = L.divIcon({
           className: 'pio-map-divicon',
           html,
-          iconSize: [size, size],
-          iconAnchor: [size / 2, size / 2],
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
         });
 
         const marker = L.marker([r.latitude!, r.longitude!], { icon }).addTo(layer);
@@ -346,8 +364,8 @@ export function ViewOnMapModule({
           focusRegion(r.region);
         });
         marker.bindTooltip(
-          `<strong>${regionLabel}</strong><br/>Revenue: ${escapeHtml(formatCurrency(r.revenue, currencySymbol))}<br/>${billsLabel}: ${escapeHtml(billsText)}<br/><em>Click to zoom into stores</em>`,
-          { direction: 'top', offset: [0, -Math.round(size / 2)], className: 'pio-map-tooltip' },
+          `<strong>${regionLabel}</strong><br/>Revenue: ${escapeHtml(formatCurrency(r.revenue, currencySymbol))}<br/>${billsLabel}: ${escapeHtml(billsText)}${isSpecificProduct ? `<br/>Quantity: ${escapeHtml(qtyText)}` : ''}<br/><em>Click to zoom into stores</em>`,
+          { direction: 'top', offset: [0, isSpecificProduct ? -104 : -86], className: 'pio-map-tooltip' },
         );
       }
     } else {
@@ -366,6 +384,11 @@ export function ViewOnMapModule({
                 ? 'pio-map-store-mid'
                 : 'pio-map-store-low';
 
+        const qtyText = formatQty(st.quantity);
+        const statsLine = isSpecificProduct
+          ? `${revShort} · ${qtyText} · ${formatNumber(st.orders)} bills`
+          : `${revShort} · ${formatNumber(st.orders)} bills`;
+
         const html = `
           <div class="pio-map-store-pin ${intensityClass}">
             <span class="pio-map-store-dot" style="width:${dotSize}px;height:${dotSize}px;"></span>
@@ -373,7 +396,7 @@ export function ViewOnMapModule({
               showInlineLabel
                 ? `<span class="pio-map-store-label">
                      <span class="pio-map-store-title">${escapeHtml(st.storeName)}</span>
-                     <span class="pio-map-store-stats">${escapeHtml(revShort)} · ${escapeHtml(formatNumber(st.orders))} bills</span>
+                     <span class="pio-map-store-stats">${escapeHtml(statsLine)}</span>
                    </span>`
                 : ''
             }
@@ -403,7 +426,7 @@ export function ViewOnMapModule({
               </div>
               <div>
                 <div class="pio-map-popup-k">Quantity</div>
-                <div class="pio-map-popup-v">${escapeHtml(formatNumber(st.quantity, 1))}</div>
+                <div class="pio-map-popup-v">${escapeHtml(qtyText)}</div>
               </div>
               <div>
                 <div class="pio-map-popup-k">Share</div>
@@ -532,6 +555,18 @@ export function ViewOnMapModule({
     }
     return parts.join(' · ');
   }, [category, subCategory, productId, data?.filtersApplied.productName]);
+
+  const isSpecificProductSelected = Boolean(
+    data?.filtersApplied.productId &&
+      data.filtersApplied.productId !== 'ALL' &&
+      data.filtersApplied.productName,
+  );
+  const selectedProductUnit = data?.filtersApplied.productUnit || '';
+  const formatProductQty = useCallback(
+    (q: number) =>
+      `${formatNumber(q, Number.isInteger(q) ? 0 : q < 10 ? 2 : 1)}${selectedProductUnit ? ` ${selectedProductUnit}` : ''}`,
+    [selectedProductUnit],
+  );
 
   return (
     <div className="space-y-4">
@@ -848,7 +883,9 @@ export function ViewOnMapModule({
         </div>
 
         {/* Summary KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+        <div
+          className={`grid grid-cols-2 ${isSpecificProductSelected ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2.5 pt-1`}
+        >
           <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
             <div className="text-[11px] font-medium text-[#5E5C56]">
               {activeFilterSummary ? 'Filtered Revenue' : 'Total Revenue'}
@@ -857,6 +894,15 @@ export function ViewOnMapModule({
               {formatCurrency(data?.totals.revenue || 0, currencySymbol)}
             </div>
           </div>
+
+          {isSpecificProductSelected && (
+            <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
+              <div className="text-[11px] font-medium text-[#5E5C56]">Product Qty</div>
+              <div className="text-base font-mono font-semibold tabular-nums text-[#0F766E]">
+                {formatProductQty(data?.totals.quantity || 0)}
+              </div>
+            </div>
+          )}
 
           <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
             <div className="text-[11px] font-medium text-[#5E5C56]">
@@ -898,7 +944,10 @@ export function ViewOnMapModule({
 
         {activeFilterSummary && (
           <div className="text-xs text-[#0F766E] font-medium">
-            Showing revenue &amp; bill count exclusively for: <strong>{activeFilterSummary}</strong>
+            {isSpecificProductSelected
+              ? 'Showing revenue, quantity & bill count exclusively for: '
+              : 'Showing revenue & bill count exclusively for: '}
+            <strong>{activeFilterSummary}</strong>
           </div>
         )}
       </section>
@@ -921,7 +970,7 @@ export function ViewOnMapModule({
           <div className="absolute bottom-3 left-3 z-[400] px-3 py-1.5 rounded-lg bg-white/95 border border-[#C6C1B5] text-[11px] text-[#5E5C56] shadow-sm">
             {effectiveLevel === 'regions' ? (
               <span>
-                Click any <strong>region bubble</strong> or zoom in (zoom {STORE_ZOOM_THRESHOLD}+)
+                Click any <strong>region pin</strong> or zoom in (zoom {STORE_ZOOM_THRESHOLD}+)
                 to inspect individual stores.
               </span>
             ) : (
@@ -983,6 +1032,9 @@ export function ViewOnMapModule({
                   <th className="py-2.5 px-3 text-right">
                     {activeFilterSummary ? 'Filtered Revenue' : 'Revenue'}
                   </th>
+                  {isSpecificProductSelected && (
+                    <th className="py-2.5 px-3 text-right">Quantity</th>
+                  )}
                   <th className="py-2.5 px-3 text-right">No. of Bills</th>
                   <th className="py-2.5 px-3 text-right">Share</th>
                 </tr>
@@ -1001,6 +1053,11 @@ export function ViewOnMapModule({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
                       {formatCurrency(r.revenue, currencySymbol)}
                     </td>
+                    {isSpecificProductSelected && (
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
+                        {formatProductQty(r.quantity)}
+                      </td>
+                    )}
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
                       {formatNumber(r.orders)}
                     </td>
@@ -1020,6 +1077,9 @@ export function ViewOnMapModule({
                   <th className="py-2.5 px-3 text-right">
                     {activeFilterSummary ? 'Filtered Revenue' : 'Revenue'}
                   </th>
+                  {isSpecificProductSelected && (
+                    <th className="py-2.5 px-3 text-right">Quantity</th>
+                  )}
                   <th className="py-2.5 px-3 text-right">No. of Bills</th>
                   <th className="py-2.5 px-3 text-right">Share</th>
                   <th className="py-2.5 px-3 text-right">Map Pin</th>
@@ -1042,6 +1102,11 @@ export function ViewOnMapModule({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
                       {formatCurrency(st.revenue, currencySymbol)}
                     </td>
+                    {isSpecificProductSelected && (
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
+                        {formatProductQty(st.quantity)}
+                      </td>
+                    )}
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
                       {formatNumber(st.orders)}
                     </td>

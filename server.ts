@@ -12,7 +12,7 @@ import { quebusterSync } from './server/quebusterSync.ts';
 import { stockWatcher } from './server/stockWatcher.ts';
 import { jobManager, UPLOAD_DIR } from './server/ingest.ts';
 import { enqueueSampleDatasetJob } from './server/sampleData.ts';
-import { mapStore } from './server/mapStore.ts';
+import { haversineKm, mapStore } from './server/mapStore.ts';
 import { stockJobManager, stockStore } from './server/stockStore.ts';
 import { analyticsStore } from './server/store.ts';
 
@@ -958,8 +958,7 @@ async function startServer() {
         region: string;
         storeCount: number;
         mappedStoreCount: number;
-        latSum: number;
-        lngSum: number;
+        points: Array<{ lat: number; lng: number }>;
         revenue: number;
         orders: number;
         quantity: number;
@@ -976,8 +975,7 @@ async function startServer() {
           region: s.region,
           storeCount: 0,
           mappedStoreCount: 0,
-          latSum: 0,
-          lngSum: 0,
+          points: [],
           revenue: 0,
           orders: 0,
           quantity: 0,
@@ -990,8 +988,7 @@ async function startServer() {
       r.quantity += s.quantity;
       if (coord) {
         r.mappedStoreCount += 1;
-        r.latSum += coord.latitude;
-        r.lngSum += coord.longitude;
+        r.points.push({ lat: coord.latitude, lng: coord.longitude });
       }
 
       return {
@@ -1003,18 +1000,54 @@ async function startServer() {
       };
     });
 
+    const computeRobustCentroid = (
+      pts: Array<{ lat: number; lng: number }>,
+    ): { lat: number; lng: number } | null => {
+      if (pts.length === 0) return null;
+      if (pts.length === 1) return pts[0];
+      if (pts.length === 2) {
+        return {
+          lat: (pts[0].lat + pts[1].lat) / 2,
+          lng: (pts[0].lng + pts[1].lng) / 2,
+        };
+      }
+      const sortedLats = pts.map((p) => p.lat).sort((a, b) => a - b);
+      const sortedLngs = pts.map((p) => p.lng).sort((a, b) => a - b);
+      const mid = Math.floor(pts.length / 2);
+      const medLat =
+        pts.length % 2 === 0 ? (sortedLats[mid - 1] + sortedLats[mid]) / 2 : sortedLats[mid];
+      const medLng =
+        pts.length % 2 === 0 ? (sortedLngs[mid - 1] + sortedLngs[mid]) / 2 : sortedLngs[mid];
+
+      // Filter out far-away outlier coordinates so the region pin lands right on the core store cluster
+      const withDist = pts
+        .map((p) => ({ p, d: haversineKm(medLat, medLng, p.lat, p.lng) }))
+        .sort((a, b) => a.d - b.d);
+      const p75Dist = withDist[Math.min(withDist.length - 1, Math.floor(withDist.length * 0.75))].d;
+      const cutoffKm = Math.max(120, p75Dist * 2.5);
+      const inliers = withDist.filter((x) => x.d <= cutoffKm).map((x) => x.p);
+      if (inliers.length === 0) return { lat: medLat, lng: medLng };
+
+      const latSum = inliers.reduce((s, p) => s + p.lat, 0);
+      const lngSum = inliers.reduce((s, p) => s + p.lng, 0);
+      return { lat: latSum / inliers.length, lng: lngSum / inliers.length };
+    };
+
     const regions = Array.from(regionAcc.values())
-      .map((r) => ({
-        region: r.region,
-        storeCount: r.storeCount,
-        mappedStoreCount: r.mappedStoreCount,
-        latitude: r.mappedStoreCount > 0 ? Number((r.latSum / r.mappedStoreCount).toFixed(6)) : null,
-        longitude: r.mappedStoreCount > 0 ? Number((r.lngSum / r.mappedStoreCount).toFixed(6)) : null,
-        revenue: Number(r.revenue.toFixed(2)),
-        orders: r.orders,
-        quantity: Number(r.quantity.toFixed(3)),
-        sharePct: totalRevenue > 0 ? Number(((r.revenue / totalRevenue) * 100).toFixed(2)) : 0,
-      }))
+      .map((r) => {
+        const center = computeRobustCentroid(r.points);
+        return {
+          region: r.region,
+          storeCount: r.storeCount,
+          mappedStoreCount: r.mappedStoreCount,
+          latitude: center ? Number(center.lat.toFixed(6)) : null,
+          longitude: center ? Number(center.lng.toFixed(6)) : null,
+          revenue: Number(r.revenue.toFixed(2)),
+          orders: r.orders,
+          quantity: Number(r.quantity.toFixed(3)),
+          sharePct: totalRevenue > 0 ? Number(((r.revenue / totalRevenue) * 100).toFixed(2)) : 0,
+        };
+      })
       .sort((a, b) => b.revenue - a.revenue);
 
     const mappedStores = stores.filter((s) => s.hasCoords).length;
@@ -1031,6 +1064,7 @@ async function startServer() {
         subCategory,
         productId,
         productName: raw.productName,
+        productUnit: raw.productUnit,
         isItemFiltered: raw.isItemFiltered,
       },
       categories: raw.categories,
