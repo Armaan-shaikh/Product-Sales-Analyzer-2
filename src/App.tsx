@@ -29,13 +29,13 @@ import type {
   WorkspaceOverview,
 } from './types/pio.ts';
 import { apiJson, buildScopeQuery, formatNumber, formatShortDate } from './lib/format.ts';
+import { multiCacheKey } from './lib/filters.ts';
 import { EmptyDataState } from './components/EmptyDataState.tsx';
 import { InfoModal, ResetModal, SettingsModal, ShareModal } from './components/LayoutModals.tsx';
-import { SearchableSelect } from './components/SearchableSelect.tsx';
+import { SearchableMultiSelect } from './components/SearchableMultiSelect.tsx';
 import { DateRangePicker } from './components/DateRangePicker.tsx';
 import { ImportModule, type UploadTransfer } from './components/ImportModule.tsx';
 import { ProductInfoModule } from './components/ProductInfoModule.tsx';
-import { ProductSalesModule } from './components/ProductSalesModule.tsx';
 import {
   ProductConcentrationModule,
   ProductContributionModule,
@@ -59,8 +59,7 @@ const SIDEBAR_MODULES: Array<{
   label: string;
   icon: typeof Box;
 }> = [
-  { id: 'product-info', label: 'Product Info', icon: Box },
-  { id: 'product-sales', label: 'Product Sales', icon: BarChart3 },
+  { id: 'product-info', label: 'Product Info & Sales', icon: Box },
   { id: 'product-contribution', label: 'Product Contribution', icon: PieChart },
   { id: 'product-concentration', label: 'Product Concentration', icon: Target },
   { id: 'product-comparison', label: 'Product Assessment Comparison', icon: Scale },
@@ -76,8 +75,8 @@ const SIDEBAR_MODULES: Array<{
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   import: 'Import Data',
-  'product-info': 'Product Info',
-  'product-sales': 'Product Sales',
+  'product-info': 'Product Info & Sales',
+  'product-sales': 'Product Info & Sales',
   'product-contribution': 'Product Contribution',
   'product-concentration': 'Product Concentration',
   'product-comparison': 'Product Assessment Comparison',
@@ -244,9 +243,17 @@ function PioHexLogo({ compact = false }: { compact?: boolean }) {
 
 export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('import');
+  const [productInfoTab, setProductInfoTab] = useState<'info' | 'sales'>('info');
   const [settings, setSettings] = useState<AnalysisSettings>(() => loadInitialSettings());
-  const [region, setRegion] = useState<string>(() => loadInitialSettings().defaultRegion || 'ALL');
-  const [store, setStore] = useState<string>(() => loadInitialSettings().defaultStore || 'ALL');
+  const [regions, setRegions] = useState<string[]>(() => {
+    const def = loadInitialSettings().defaultRegion;
+    return def && def !== 'ALL' ? [def] : [];
+  });
+  const [stores, setStores] = useState<string[]>(() => {
+    const def = loadInitialSettings().defaultStore;
+    return def && def !== 'ALL' ? [def] : [];
+  });
+  const [includeIgnored, setIncludeIgnored] = useState<boolean>(false);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
@@ -290,18 +297,27 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [menuOpen]);
 
-  // If saved default region/store is no longer in the loaded dataset, fall back gracefully to ALL
+  // If saved default regions/stores are no longer in the loaded dataset, prune gracefully
+  const regionsKey = multiCacheKey(regions);
+  const storesKey = multiCacheKey(stores);
+
   useEffect(() => {
     if (!overview?.hasData) return;
-    if (region !== 'ALL' && !overview.regions.includes(region)) {
-      setRegion('ALL');
-      setStore('ALL');
-      return;
+    if (regions.length > 0) {
+      const validRegs = regions.filter((r) => overview.regions.includes(r));
+      if (validRegs.length !== regions.length) {
+        setRegions(validRegs);
+        setStores([]);
+        return;
+      }
     }
-    if (store !== 'ALL' && !overview.stores.some((s) => s.storeKey === store)) {
-      setStore('ALL');
+    if (stores.length > 0) {
+      const validStores = stores.filter((st) => overview.stores.some((s) => s.storeKey === st));
+      if (validStores.length !== stores.length) {
+        setStores(validStores);
+      }
     }
-  }, [overview?.hasData, overview?.regions, overview?.stores, region, store]);
+  }, [overview?.hasData, overview?.regions, overview?.stores, regionsKey, storesKey]);
 
   useEffect(() => {
     if (isViewer && activeModule === 'import') {
@@ -316,30 +332,40 @@ export default function App() {
   }, [activeModule]);
 
   const refreshOverview = useCallback(
-    async (reg = region, st = store, sDate = startDate, eDate = endDate) => {
+    async (
+      regs: string[] = regions,
+      sts: string[] = stores,
+      sDate = startDate,
+      eDate = endDate,
+      incIgn = includeIgnored,
+    ) => {
       try {
         const data = await apiJson<WorkspaceOverview>(
-          `/api/overview${buildScopeQuery(reg, st, { startDate: sDate, endDate: eDate })}`,
+          `/api/overview${buildScopeQuery(regs, sts, {
+            startDate: sDate,
+            endDate: eDate,
+            includeIgnored: incIgn ? 'true' : undefined,
+          })}`,
         );
         setOverview(data);
       } catch {
         // keep existing state on transient error
       }
     },
-    [region, store, startDate, endDate],
+    [regionsKey, storesKey, startDate, endDate, includeIgnored],
   );
 
   useEffect(() => {
-    void refreshOverview(region, store, startDate, endDate);
-  }, [region, store, startDate, endDate, refreshOverview]);
+    void refreshOverview(regions, stores, startDate, endDate, includeIgnored);
+  }, [regionsKey, storesKey, startDate, endDate, includeIgnored, refreshOverview]);
 
   useEffect(() => {
     if (!isViewer || overview?.hasData) return;
     const timer = window.setInterval(() => {
-      void refreshOverview(region, store, startDate, endDate);
+      void refreshOverview(regions, stores, startDate, endDate, includeIgnored);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [isViewer, overview?.hasData, region, store, startDate, endDate, refreshOverview]);
+  }, [isViewer, overview?.hasData, regionsKey, storesKey, startDate, endDate, includeIgnored, refreshOverview]);
 
   // Poll running background jobs until completion
   useEffect(() => {
@@ -367,7 +393,7 @@ export default function App() {
           setIsLoadingSample(false);
           setIsImportingInbox(false);
           setDbRefreshNonce((n) => n + 1);
-          void refreshOverview(region, store, startDate, endDate);
+          void refreshOverview(regions, stores, startDate, endDate, includeIgnored);
         }
       } catch {
         // retry next tick
@@ -375,7 +401,7 @@ export default function App() {
     }, 350);
 
     return () => window.clearInterval(timer);
-  }, [activeJobs, region, store, startDate, endDate, refreshOverview]);
+  }, [activeJobs, regionsKey, storesKey, startDate, endDate, includeIgnored, refreshOverview]);
 
   const uploadLargeFileChunked = async (file: File) => {
     const transferId = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -511,8 +537,8 @@ export default function App() {
     setIsLoadingSample(true);
     try {
       const payload = await apiJson<{ job: IngestJob }>('/api/sample', { method: 'POST' });
-      setRegion('ALL');
-      setStore('ALL');
+      setRegions([]);
+      setStores([]);
       setStartDate('');
       setEndDate('');
       setActiveJobs((prev) => [payload.job, ...prev]);
@@ -534,8 +560,8 @@ export default function App() {
       }>('/api/database/import-inbox', { method: 'POST' });
 
       if (payload.queuedCount > 0) {
-        setRegion('ALL');
-        setStore('ALL');
+        setRegions([]);
+        setStores([]);
         setStartDate('');
         setEndDate('');
         setActiveJobs((prev) => [...payload.jobs.reverse(), ...prev]);
@@ -564,12 +590,12 @@ export default function App() {
   const handleRemoveFile = async (fileId: string) => {
     try {
       await apiJson(`/api/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
-      setRegion('ALL');
-      setStore('ALL');
+      setRegions([]);
+      setStores([]);
       setStartDate('');
       setEndDate('');
       setDbRefreshNonce((n) => n + 1);
-      await refreshOverview('ALL', 'ALL', '', '');
+      await refreshOverview([], [], '', '', includeIgnored);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to remove file.');
     }
@@ -579,8 +605,8 @@ export default function App() {
     setIsResetting(true);
     try {
       await apiJson('/api/reset', { method: 'POST' });
-      setRegion('ALL');
-      setStore('ALL');
+      setRegions([]);
+      setStores([]);
       setStartDate('');
       setEndDate('');
       setActiveJobs([]);
@@ -589,21 +615,34 @@ export default function App() {
       setDbRefreshNonce((n) => n + 1);
       setInboxNotice(null);
       setActiveModule('import');
-      await refreshOverview('ALL', 'ALL', '', '');
+      await refreshOverview([], [], '', '', includeIgnored);
       setResetOpen(false);
     } finally {
       setIsResetting(false);
     }
   };
 
+  const handleNavigateModule = (m: ModuleId) => {
+    if (m === 'product-sales') {
+      setProductInfoTab('sales');
+      setActiveModule('product-info');
+    } else if (m === 'product-info') {
+      setProductInfoTab('info');
+      setActiveModule('product-info');
+    } else {
+      setActiveModule(m);
+    }
+  };
+
   const handleInspectProduct = (productId: string) => {
     setFocusedProductId(productId);
+    setProductInfoTab('info');
     setActiveModule('product-info');
   };
 
   const visibleStores =
-    overview && region !== 'ALL'
-      ? overview.stores.filter((s) => s.region === region)
+    overview && regions.length > 0
+      ? overview.stores.filter((s) => regions.includes(s.region))
       : overview?.stores || [];
 
   const hasData = Boolean(overview?.hasData);
@@ -795,24 +834,29 @@ export default function App() {
               </div>
             </div>
 
-            {/* Centered & Enlarged Searchable Global Region and Store Filter */}
+            {/* Centered & Enlarged Searchable Multi-Select Global Region and Store Filters */}
             <div className="flex flex-wrap items-center justify-center gap-3">
               <div className="inline-flex items-center gap-2">
                 <MapPin className="w-5 h-5 perf-text-good shrink-0" />
-                <SearchableSelect
+                <SearchableMultiSelect
                   id="global-region-select"
-                  ariaLabel="Set Region"
+                  ariaLabel="Set Regions"
                   variant="pill-lg"
                   disabled={!hasData}
-                  value={region}
-                  onChange={(nextReg) => {
-                    setRegion(nextReg);
-                    setStore('ALL');
+                  values={regions}
+                  onChange={(nextRegs) => {
+                    setRegions(nextRegs);
+                    if (nextRegs.length > 0 && overview) {
+                      const allowed = new Set(
+                        overview.stores
+                          .filter((s) => nextRegs.includes(s.region))
+                          .map((s) => s.storeKey),
+                      );
+                      setStores((prev) => prev.filter((st) => allowed.has(st)));
+                    }
                   }}
-                  options={[
-                    { value: 'ALL', label: 'All Regions' },
-                    ...(overview?.regions || []).map((r) => ({ value: r, label: r })),
-                  ]}
+                  allLabel="All Regions"
+                  options={(overview?.regions || []).map((r) => ({ value: r, label: r }))}
                   searchPlaceholder="Search region…"
                   className="border-[#16A34A]/60 min-w-[215px] sm:min-w-[235px]"
                 />
@@ -821,19 +865,17 @@ export default function App() {
               {hasData && visibleStores.length > 0 && (
                 <div className="inline-flex items-center gap-2">
                   <Store className="w-5 h-5 perf-text-good shrink-0" />
-                  <SearchableSelect
-                    ariaLabel="Filter by Store"
+                  <SearchableMultiSelect
+                    ariaLabel="Filter by Stores"
                     variant="pill-lg"
-                    value={store}
-                    onChange={(nextStore) => setStore(nextStore)}
-                    options={[
-                      { value: 'ALL', label: `All Stores (${visibleStores.length})` },
-                      ...visibleStores.map((st) => ({
-                        value: st.storeKey,
-                        label: `${st.storeName} (${st.storeCode})`,
-                        hint: st.region,
-                      })),
-                    ]}
+                    values={stores}
+                    onChange={(nextStores) => setStores(nextStores)}
+                    allLabel={`All Stores (${visibleStores.length})`}
+                    options={visibleStores.map((st) => ({
+                      value: st.storeKey,
+                      label: `${st.storeName} (${st.storeCode})`,
+                      hint: st.region,
+                    }))}
                     searchPlaceholder="Type store name or code…"
                     className="border-[#16A34A]/60 min-w-[260px] sm:min-w-[310px] max-w-[360px]"
                   />
@@ -893,6 +935,30 @@ export default function App() {
                 >
                   <X className="w-3.5 h-3.5" />
                   Clear
+                </button>
+              )}
+
+              {hasData && (overview?.ignoredCategories?.length || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIncludeIgnored((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                    includeIgnored ? 'perf-badge-good' : 'perf-badge-avg'
+                  }`}
+                  title={
+                    includeIgnored
+                      ? `Currently including: ${overview?.ignoredCategories?.join(', ')}. Click to exclude again.`
+                      : `Excluded from overall totals by default: ${overview?.ignoredCategories?.join(', ')}. Click to include them, or select them inside any Category dropdown.`
+                  }
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      includeIgnored ? 'perf-dot-good' : 'perf-dot-avg'
+                    }`}
+                  />
+                  {includeIgnored
+                    ? `Including ${overview?.ignoredCategories?.length} default-ignored`
+                    : `Excluded: ${overview?.ignoredCategories?.length} categories`}
                 </button>
               )}
             </div>
@@ -992,8 +1058,8 @@ export default function App() {
               overview={overview}
               activeJobs={activeJobs}
               uploadTransfers={uploadTransfers}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
@@ -1001,7 +1067,7 @@ export default function App() {
               onLoadSample={handleLoadSample}
               onImportInbox={handleImportInbox}
               onRemoveFile={handleRemoveFile}
-              onNavigate={(m) => setActiveModule(m)}
+              onNavigate={handleNavigateModule}
               isLoadingSample={isLoadingSample}
               isImportingInbox={isImportingInbox}
               inboxNotice={inboxNotice}
@@ -1028,57 +1094,57 @@ export default function App() {
                 canEdit={canEdit}
                 onGoToImport={() => setActiveModule('import')}
                 onLoadSample={handleLoadSample}
-                onRefresh={() => void refreshOverview(region, store, startDate, endDate)}
+                onRefresh={() =>
+                  void refreshOverview(regions, stores, startDate, endDate, includeIgnored)
+                }
                 isLoadingSample={isLoadingSample}
               />
             )}
 
-          {activeModule === 'product-info' && hasData && overview && (
-            <ProductInfoModule
-              overview={overview}
-              region={region}
-              store={store}
-              startDate={startDate}
-              endDate={endDate}
-              currencySymbol={settings.currencySymbol}
-              initialProductId={focusedProductId}
-              defaultCategory={settings.defaultCategory}
-              defaultSubCategory={settings.defaultSubCategory}
-            />
-          )}
+          {(activeModule === 'product-info' || activeModule === 'product-sales') &&
+            hasData &&
+            overview && (
+              <ProductInfoModule
+                overview={overview}
+                region={regions}
+                store={stores}
+                startDate={startDate}
+                endDate={endDate}
+                currencySymbol={settings.currencySymbol}
+                includeIgnored={includeIgnored}
+                initialProductId={focusedProductId}
+                initialTab={activeModule === 'product-sales' ? 'sales' : productInfoTab}
+                defaultCategory={settings.defaultCategory}
+                defaultSubCategory={settings.defaultSubCategory}
+              />
+            )}
 
-          {activeModule === 'product-sales' && hasData && overview && (
-            <ProductSalesModule
-              overview={overview}
-              region={region}
-              store={store}
-              startDate={startDate}
-              endDate={endDate}
-              currencySymbol={settings.currencySymbol}
-              defaultCategory={settings.defaultCategory}
-              defaultSubCategory={settings.defaultSubCategory}
-              onSelectProduct={handleInspectProduct}
-            />
-          )}
-
-          {activeModule === 'product-contribution' && hasData && (
+          {activeModule === 'product-contribution' && hasData && overview && (
             <ProductContributionModule
-              region={region}
-              store={store}
+              overview={overview}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
               onSelectProduct={handleInspectProduct}
             />
           )}
 
-          {activeModule === 'product-concentration' && hasData && (
+          {activeModule === 'product-concentration' && hasData && overview && (
             <ProductConcentrationModule
-              region={region}
-              store={store}
+              overview={overview}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
               onOpenTopOfStore={(count) => {
                 setFocusedTopN({ count, nonce: Date.now() });
                 setActiveModule('top-of-store');
@@ -1089,30 +1155,34 @@ export default function App() {
           {activeModule === 'product-comparison' && hasData && overview && (
             <ProductComparisonModule
               overview={overview}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
+              defaultCategory={settings.defaultCategory}
+              defaultSubCategory={settings.defaultSubCategory}
             />
           )}
 
           {activeModule === 'top-of-store' && hasData && overview && (
             <TopOfStoreModule
               overview={overview}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               defaultTopN={settings.defaultTopN}
               defaultBottomN={settings.defaultBottomN}
               initialTopN={focusedTopN}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
-              onScopeChange={(nextReg, nextStore) => {
-                setRegion(nextReg);
-                setStore(nextStore);
+              onScopeChange={(nextRegs, nextStores) => {
+                setRegions(nextRegs);
+                setStores(nextStores);
               }}
               onSelectProduct={handleInspectProduct}
             />
@@ -1120,23 +1190,25 @@ export default function App() {
 
           {activeModule === 'timing-analysis' && hasData && (
             <TimingAnalysisModule
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
             />
           )}
 
           {activeModule === 'data-checks' && hasData && overview && (
             <DataChecksModule
               overview={overview}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               settings={settings}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
             />
@@ -1145,11 +1217,12 @@ export default function App() {
           {activeModule === 'prediction' && hasData && overview && (
             <PredictionModule
               overview={overview}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
               initialProductId={focusedProductId}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
@@ -1159,11 +1232,12 @@ export default function App() {
           {activeModule === 'recommendation' && hasData && overview && (
             <RecommendationModule
               overview={overview}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
               initialProductId={focusedProductId}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
@@ -1173,11 +1247,12 @@ export default function App() {
           {activeModule === 'cover-days' && hasData && overview && (
             <CoverDaysModule
               overview={overview}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
               initialProductId={focusedProductId}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
@@ -1188,11 +1263,12 @@ export default function App() {
             <ViewOnMapModule
               overview={overview}
               canEdit={canEdit}
-              region={region}
-              store={store}
+              region={regions}
+              store={stores}
               startDate={startDate}
               endDate={endDate}
               currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
               theme={settings.theme || 'paper'}
               defaultCategory={settings.defaultCategory}
               defaultSubCategory={settings.defaultSubCategory}
@@ -1204,8 +1280,8 @@ export default function App() {
               <StockTransferModule
                 overview={overview}
                 canEdit={canEdit}
-                region={region}
-                store={store}
+                region={regions}
+                store={stores}
                 startDate={startDate}
                 endDate={endDate}
                 currencySymbol={settings.currencySymbol}
@@ -1213,7 +1289,7 @@ export default function App() {
                 resetNonce={resetNonce}
                 defaultCategory={settings.defaultCategory}
                 defaultSubCategory={settings.defaultSubCategory}
-                onNavigate={(m) => setActiveModule(m)}
+                onNavigate={handleNavigateModule}
               />
             </div>
           )}
@@ -1227,8 +1303,8 @@ export default function App() {
         overview={overview}
         onChange={setSettings}
         onApplyDefaults={({ region: nextReg, store: nextStore }) => {
-          setRegion(nextReg);
-          setStore(nextStore);
+          setRegions(nextReg && nextReg !== 'ALL' ? [nextReg] : []);
+          setStores(nextStore && nextStore !== 'ALL' ? [nextStore] : []);
         }}
         onClose={() => setSettingsOpen(false)}
       />

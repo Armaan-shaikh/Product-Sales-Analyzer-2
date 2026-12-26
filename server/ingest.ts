@@ -49,6 +49,7 @@ export interface RawPioRow {
   category: string;
   brand: string;
   subCategory: string;
+  division?: string;
   barcode: string;
   hsn: string;
   quantity: number;
@@ -424,6 +425,7 @@ export class SliceBuilder {
         name: productName,
         category: row.category || 'Uncategorized',
         subCategory: row.subCategory || 'Uncategorized',
+        division: row.division || '',
         brand: row.brand || 'Unbranded',
         unit: row.unit || 'Unit',
         size: row.size || '',
@@ -888,6 +890,7 @@ function createRowExtractor(
   const iCategory = headerIndex.category ?? -1;
   const iBrand = headerIndex.brand ?? -1;
   const iSubCategory = headerIndex.subCategory ?? -1;
+  const iDivision = headerIndex.division ?? -1;
   const iBarcode = headerIndex.barcode ?? -1;
   const iHsn = headerIndex.hsn ?? -1;
   const iQty = headerIndex.quantity ?? -1;
@@ -924,6 +927,7 @@ function createRowExtractor(
       category: iCategory >= 0 ? cellToString(values[iCategory]) : '',
       brand: iBrand >= 0 ? cellToString(values[iBrand]) : '',
       subCategory: iSubCategory >= 0 ? cellToString(values[iSubCategory]) : '',
+      division: iDivision >= 0 ? cellToString(values[iDivision]) : '',
       barcode: iBarcode >= 0 ? cellToString(values[iBarcode]) : '',
       hsn: iHsn >= 0 ? cellToString(values[iHsn]) : '',
       quantity: iQty >= 0 ? parseNumber(cellRaw(values[iQty])) : 0,

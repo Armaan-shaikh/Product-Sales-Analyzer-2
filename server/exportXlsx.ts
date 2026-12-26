@@ -12,14 +12,16 @@ import { analyticsStore } from './store.ts';
 
 export interface ListExportParams {
   list: ExportListId;
-  region?: string;
-  store?: string;
+  region?: string | string[];
+  store?: string | string[];
   startDate?: string;
   endDate?: string;
-  category?: string;
-  subCategory?: string;
-  brand?: string;
-  unit?: string;
+  category?: string | string[];
+  subCategory?: string | string[];
+  division?: string | string[];
+  includeIgnored?: boolean;
+  brand?: string | string[];
+  unit?: string | string[];
   search?: string;
   sortBy?: string;
   limit?: number;
@@ -63,6 +65,11 @@ function slugify(raw: string, maxLen = 36): string {
       .replace(/^-|-$/g, '')
       .slice(0, maxLen) || 'data'
   );
+}
+
+function firstParam(val?: string | string[]): string | undefined {
+  if (!val) return undefined;
+  return Array.isArray(val) ? val[0] : val;
 }
 
 function addSingleListSheet(
@@ -124,12 +131,18 @@ export async function buildListWorkbookBuffer(
   wb.creator = 'PIO Analyser';
   wb.created = new Date();
 
+  const storeFirst = firstParam(params.store);
+  const regionFirst = firstParam(params.region);
   const scopeSlug =
-    params.store && params.store !== 'ALL'
-      ? slugify(params.store.split('||').pop() || 'store')
-      : params.region && params.region !== 'ALL'
-        ? slugify(params.region)
-        : 'all-regions';
+    Array.isArray(params.store) && params.store.length > 1
+      ? `${params.store.length}-stores`
+      : storeFirst && storeFirst !== 'ALL'
+        ? slugify(storeFirst.split('||').pop() || 'store')
+        : Array.isArray(params.region) && params.region.length > 1
+          ? `${params.region.length}-regions`
+          : regionFirst && regionFirst !== 'ALL'
+            ? slugify(regionFirst)
+            : 'all-regions';
 
   let fileBase = `${params.list}-${scopeSlug}`;
 
@@ -361,11 +374,24 @@ export async function buildListWorkbookBuffer(
           d.orders,
         ]),
       );
+      const catLabel = Array.isArray(params.category)
+        ? params.category.length > 1
+          ? `${params.category.length} categories`
+          : params.category[0] || 'All'
+        : params.category && params.category !== 'ALL'
+          ? params.category
+          : 'All';
+      const catSlugVal = firstParam(params.category);
+      const catSlug = Array.isArray(params.category) && params.category.length > 1
+        ? `-${params.category.length}-cats`
+        : catSlugVal
+          ? `-${slugify(catSlugVal, 20)}`
+          : '';
       addGraphSheet(
         wb,
         renderAreaLineChartPng({
           title: 'Daily Sales Trend',
-          subtitle: `${sales.dailyTrend.length} days · Category: ${params.category && params.category !== 'ALL' ? params.category : 'All'}`,
+          subtitle: `${sales.dailyTrend.length} days · Category: ${catLabel}`,
           points: sales.dailyTrend.map((d) => ({
             label: d.date.slice(5),
             primary: d.revenue,
@@ -375,8 +401,6 @@ export async function buildListWorkbookBuffer(
           fillPrimaryArea: true,
         }),
       );
-      const catSlug =
-        params.category && params.category !== 'ALL' ? `-${slugify(params.category, 20)}` : '';
       fileBase = `daily-sales-trend${catSlug}-${scopeSlug}`;
       break;
     }
@@ -403,11 +427,24 @@ export async function buildListWorkbookBuffer(
           Number(r.avgOrderValue.toFixed(2)),
         ]),
       );
+      const catLabel = Array.isArray(params.category)
+        ? params.category.length > 1
+          ? `${params.category.length} categories`
+          : params.category[0] || 'All'
+        : params.category && params.category !== 'ALL'
+          ? params.category
+          : 'All';
+      const catSlugVal = firstParam(params.category);
+      const catSlug = Array.isArray(params.category) && params.category.length > 1
+        ? `-${params.category.length}-cats`
+        : catSlugVal
+          ? `-${slugify(catSlugVal, 20)}`
+          : '';
       addGraphSheet(
         wb,
         renderHorizontalBarChartPng({
           title: 'Sales by Region',
-          subtitle: `Category: ${params.category && params.category !== 'ALL' ? params.category : 'All'}`,
+          subtitle: `Category: ${catLabel}`,
           items: sales.regionComparison.map((r) => ({
             label: r.region,
             value: r.revenue,
@@ -415,8 +452,6 @@ export async function buildListWorkbookBuffer(
           })),
         }),
       );
-      const catSlug =
-        params.category && params.category !== 'ALL' ? `-${slugify(params.category, 20)}` : '';
       fileBase = `sales-by-region${catSlug}-${scopeSlug}`;
       break;
     }
@@ -484,8 +519,12 @@ export async function buildListWorkbookBuffer(
           })),
         }),
       );
-      const catSlug =
-        params.category && params.category !== 'ALL' ? `-${slugify(params.category, 20)}` : '';
+      const catSlugVal = firstParam(params.category);
+      const catSlug = Array.isArray(params.category) && params.category.length > 1
+        ? `-${params.category.length}-cats`
+        : catSlugVal
+          ? `-${slugify(catSlugVal, 20)}`
+          : '';
       fileBase = `ranked-product-performance-top-${sales.items.length}-by-${sortBy}${catSlug}-${scopeSlug}`;
       break;
     }
@@ -2016,12 +2055,12 @@ export async function buildListWorkbookBuffer(
       const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
       const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
       const data = stockStore.getAnalysis({
-        region: params.region,
-        store: params.store,
+        region: firstParam(params.region),
+        store: firstParam(params.store),
         startDate: params.startDate,
         endDate: params.endDate,
-        category: params.category,
-        subCategory: params.subCategory,
+        category: firstParam(params.category),
+        subCategory: firstParam(params.subCategory),
         coverDays,
         urgentDays,
         limit: 500,
@@ -2090,12 +2129,12 @@ export async function buildListWorkbookBuffer(
       const effectiveStatus =
         params.list === 'stock-alerts' ? params.status || 'FLAGGED' : params.status || 'ALL';
       const data = stockStore.getAnalysis({
-        region: params.region,
-        store: params.store,
+        region: firstParam(params.region),
+        store: firstParam(params.store),
         startDate: params.startDate,
         endDate: params.endDate,
-        category: params.category,
-        subCategory: params.subCategory,
+        category: firstParam(params.category),
+        subCategory: firstParam(params.subCategory),
         coverDays,
         urgentDays,
         status: effectiveStatus,
@@ -2265,12 +2304,12 @@ export async function buildListWorkbookBuffer(
       const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
       const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
       const data = stockStore.getAnalysis({
-        region: params.region,
-        store: params.store,
+        region: firstParam(params.region),
+        store: firstParam(params.store),
         startDate: params.startDate,
         endDate: params.endDate,
-        category: params.category,
-        subCategory: params.subCategory,
+        category: firstParam(params.category),
+        subCategory: firstParam(params.subCategory),
         coverDays,
         urgentDays,
         maxDistanceKm: params.maxDistanceKm,
@@ -2348,11 +2387,11 @@ export async function buildListWorkbookBuffer(
       const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
       const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
       const data = stockStore.getAnalysis({
-        region: params.region,
+        region: firstParam(params.region),
         startDate: params.startDate,
         endDate: params.endDate,
-        category: params.category,
-        subCategory: params.subCategory,
+        category: firstParam(params.category),
+        subCategory: firstParam(params.subCategory),
         coverDays,
         urgentDays,
         search: params.search,
@@ -2470,12 +2509,12 @@ export async function buildListWorkbookBuffer(
       const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
       const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
       const data = stockStore.getAnalysis({
-        region: params.region,
-        store: params.store,
+        region: firstParam(params.region),
+        store: firstParam(params.store),
         startDate: params.startDate,
         endDate: params.endDate,
-        category: params.category,
-        subCategory: params.subCategory,
+        category: firstParam(params.category),
+        subCategory: firstParam(params.subCategory),
         coverDays,
         urgentDays,
         search: params.search,

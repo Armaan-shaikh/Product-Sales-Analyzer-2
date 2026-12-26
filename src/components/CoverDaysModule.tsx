@@ -33,15 +33,17 @@ import {
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { toMultiList, multiCacheKey } from '../lib/filters.ts';
 import { PERF_CLASSES, PERF_HEX, classifyTrend } from '../lib/performance.ts';
 
 interface CoverDaysModuleProps {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
   initialProductId?: string | null;
   defaultCategory?: string;
   defaultSubCategory?: string;
@@ -62,20 +64,26 @@ export function CoverDaysModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
   initialProductId,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
 }: CoverDaysModuleProps) {
+  const regionList = useMemo(() => toMultiList(region), [region]);
+  const storeList = useMemo(() => toMultiList(store), [store]);
+  const regionKey = multiCacheKey(regionList);
+  const storeKey = multiCacheKey(storeList);
+
   const storesInRegion = useMemo(() => {
     const list =
-      region === 'ALL'
+      regionList.length === 0
         ? overview.stores
-        : overview.stores.filter((s) => s.region === region);
+        : overview.stores.filter((s) => regionList.includes(s.region));
     return [...list].sort((a, b) => b.revenue - a.revenue);
-  }, [overview.stores, region]);
+  }, [overview.stores, regionList]);
 
   const [localStore, setLocalStore] = useState<string>(() => {
-    if (store !== 'ALL') return store;
+    if (storeList.length === 1) return storeList[0];
     return storesInRegion[0]?.storeKey || 'ALL';
   });
   const [selectedProductId, setSelectedProductId] = useState<string>(initialProductId || '');
@@ -88,15 +96,15 @@ export function CoverDaysModule({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (store !== 'ALL') {
-      setLocalStore(store);
+    if (storeList.length === 1) {
+      setLocalStore(storeList[0]);
     } else if (
       localStore !== 'ALL' &&
       !storesInRegion.some((s) => s.storeKey === localStore)
     ) {
       setLocalStore(storesInRegion[0]?.storeKey || 'ALL');
     }
-  }, [region, store, storesInRegion, localStore]);
+  }, [regionKey, storeKey, storeList, storesInRegion, localStore]);
 
   useEffect(() => {
     if (initialProductId) {
@@ -107,9 +115,10 @@ export function CoverDaysModule({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, localStore, {
+    const qs = buildScopeQuery(regionList, localStore === 'ALL' ? storeList : localStore, {
       startDate,
       endDate,
+      includeIgnored: includeIgnored ? 'true' : undefined,
       productId: selectedProductId || undefined,
       coverDays,
       limit: 500,
@@ -129,7 +138,7 @@ export function CoverDaysModule({
     return () => {
       cancelled = true;
     };
-  }, [region, localStore, selectedProductId, coverDays, startDate, endDate]);
+  }, [regionKey, storeKey, regionList, storeList, localStore, includeIgnored, selectedProductId, coverDays, startDate, endDate]);
 
   const applyCoverDays = (rawDays: number) => {
     const clamped = Math.round(Math.min(365, Math.max(1, rawDays)));
@@ -656,12 +665,16 @@ export function CoverDaysModule({
 
             <ExportXlsxButton
               list="cover-days-requirement"
-              region={region}
-              store={localStore}
+              region={regionList}
+              store={localStore === 'ALL' ? storeList : localStore}
               startDate={startDate}
               endDate={endDate}
               label={`Download ${data.coverDays}d Sheet`}
-              extraParams={{ coverDays: data.coverDays, limit: 1000 }}
+              extraParams={{
+                coverDays: data.coverDays,
+                limit: 1000,
+                includeIgnored: includeIgnored ? 'true' : undefined,
+              }}
             />
           </div>
         </div>

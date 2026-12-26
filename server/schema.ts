@@ -16,6 +16,7 @@ export type CanonicalField =
   | 'category'
   | 'brand'
   | 'subCategory'
+  | 'division'
   | 'barcode'
   | 'batchVariantId'
   | 'hsn'
@@ -58,6 +59,7 @@ export const OPTIONAL_FIELDS: CanonicalField[] = [
   'category',
   'brand',
   'subCategory',
+  'division',
   'barcode',
   'batchVariantId',
   'hsn',
@@ -138,6 +140,18 @@ const FIELD_PATTERNS: Array<{ field: CanonicalField; patterns: RegExp[] }> = [
   {
     field: 'subCategory',
     patterns: [/^sub\s*[-]?\s*category$/i, /^subcategory$/i, /^sub\s*cat$/i],
+  },
+  {
+    field: 'division',
+    patterns: [
+      /^division$/i,
+      /^sub\s*[-]?\s*sub\s*[-]?\s*category$/i,
+      /^sub\s*[-]?\s*division$/i,
+      /^category\s*l3$/i,
+      /^level\s*3$/i,
+      /^segment$/i,
+      /^class$/i,
+    ],
   },
   {
     field: 'barcode',

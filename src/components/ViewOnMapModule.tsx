@@ -24,17 +24,20 @@ import type {
   WorkspaceOverview,
 } from '../types/pio.ts';
 import { apiJson, buildScopeQuery, formatCurrency, formatNumber, formatPct } from '../lib/format.ts';
+import { isDefaultIgnoredCategory, multiCacheKey, toMultiList } from '../lib/filters.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { SearchableMultiSelect } from './SearchableMultiSelect.tsx';
 import { PERF_CLASSES, classifyRatio } from '../lib/performance.ts';
 
 interface ViewOnMapModuleProps {
   overview: WorkspaceOverview | null;
   canEdit: boolean;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
   theme: AppThemeId;
   defaultCategory?: string;
   defaultSubCategory?: string;
@@ -70,12 +73,17 @@ export function ViewOnMapModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
   theme,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
 }: ViewOnMapModuleProps) {
-  const [category, setCategory] = useState(defaultCategory || 'ALL');
-  const [subCategory, setSubCategory] = useState(defaultSubCategory || 'ALL');
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
   const [productId, setProductId] = useState('ALL');
   const [viewMode, setViewMode] = useState<ViewMode>('auto');
   const [tileStyle, setTileStyle] = useState<TileStyle>('clean');
@@ -98,10 +106,18 @@ export function ViewOnMapModule({
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const hasAutoFittedRef = useRef(false);
 
+  const regionKey = multiCacheKey(toMultiList(region));
+  const storeList = useMemo(() => toMultiList(store), [store]);
+  const storeKey = multiCacheKey(storeList);
+  const catKey = multiCacheKey(categories);
+  const subKey = multiCacheKey(subCategories);
+
   // Sync defaults if changed in Settings
   useEffect(() => {
-    setCategory(defaultCategory || 'ALL');
-    setSubCategory(defaultSubCategory || 'ALL');
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
     setProductId('ALL');
   }, [defaultCategory, defaultSubCategory]);
 
@@ -112,8 +128,9 @@ export function ViewOnMapModule({
       const qs = buildScopeQuery(region, store, {
         startDate,
         endDate,
-        category: category !== 'ALL' ? category : undefined,
-        subCategory: subCategory !== 'ALL' ? subCategory : undefined,
+        category: categories,
+        subCategory: subCategories,
+        includeIgnored: includeIgnored ? 'true' : undefined,
         productId: productId !== 'ALL' ? productId : undefined,
       });
       const res = await apiJson<MapAnalyticsResponse>(`/api/map/analytics${qs}`);
@@ -123,7 +140,7 @@ export function ViewOnMapModule({
     } finally {
       setLoading(false);
     }
-  }, [region, store, startDate, endDate, category, subCategory, productId]);
+  }, [regionKey, storeKey, startDate, endDate, catKey, subKey, includeIgnored, productId]);
 
   useEffect(() => {
     void fetchMapData();
@@ -134,9 +151,9 @@ export function ViewOnMapModule({
     if (viewMode === 'regions') return 'regions';
     if (viewMode === 'stores') return 'stores';
     // If a single store is globally selected, always show individual store marker
-    if (store !== 'ALL') return 'stores';
+    if (storeList.length === 1) return 'stores';
     return currentZoom >= STORE_ZOOM_THRESHOLD ? 'stores' : 'regions';
-  }, [viewMode, store, currentZoom]);
+  }, [viewMode, storeList.length, currentZoom]);
 
   const mappedStores = useMemo(
     () => (data?.stores || []).filter((s) => s.hasCoords && s.latitude !== null && s.longitude !== null),
@@ -495,21 +512,25 @@ export function ViewOnMapModule({
   };
 
   const categoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Categories' },
-      ...(data?.categories || overview?.categories || []).map((c) => ({ value: c, label: c })),
-    ],
+    () =>
+      (data?.categories || overview?.categories || []).map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
     [data?.categories, overview?.categories],
   );
 
   const subCategoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Sub-Categories' },
-      ...(data?.subCategories || overview?.subCategories || []).map((sc) => ({
+    () =>
+      (data?.subCategories || overview?.subCategories || []).map((sc) => ({
         value: sc,
         label: sc,
       })),
-    ],
     [data?.subCategories, overview?.subCategories],
   );
 
@@ -525,7 +546,8 @@ export function ViewOnMapModule({
     [data?.products, currencySymbol],
   );
 
-  const hasLocalFilter = category !== 'ALL' || subCategory !== 'ALL' || productId !== 'ALL';
+  const hasLocalFilter =
+    categories.length > 0 || subCategories.length > 0 || productId !== 'ALL';
   const locSummary = data?.locationsSummary;
 
   const filteredTableRegions: MapRegionPoint[] = useMemo(() => {
@@ -552,11 +574,11 @@ export function ViewOnMapModule({
     if (productId !== 'ALL' && data?.filtersApplied.productName) {
       parts.push(`Product: ${data.filtersApplied.productName}`);
     } else {
-      if (category !== 'ALL') parts.push(`Category: ${category}`);
-      if (subCategory !== 'ALL') parts.push(`Sub-Category: ${subCategory}`);
+      if (categories.length > 0) parts.push(`Category: ${categories.join(', ')}`);
+      if (subCategories.length > 0) parts.push(`Sub-Category: ${subCategories.join(', ')}`);
     }
     return parts.join(' · ');
-  }, [category, subCategory, productId, data?.filtersApplied.productName]);
+  }, [categories, subCategories, productId, data?.filtersApplied.productName]);
 
   const isSpecificProductSelected = Boolean(
     data?.filtersApplied.productId &&
@@ -775,17 +797,18 @@ export function ViewOnMapModule({
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
                 Category
               </label>
-              <SearchableSelect
+              <SearchableMultiSelect
                 ariaLabel="Filter map by Category"
-                value={category}
+                values={categories}
                 onChange={(next) => {
-                  setCategory(next);
-                  setSubCategory('ALL');
+                  setCategories(next);
+                  setSubCategories([]);
                   setProductId('ALL');
                 }}
+                allLabel="All Categories"
                 options={categoryOptions}
                 searchPlaceholder="Search category…"
-                className="min-w-[180px]"
+                className="min-w-[190px]"
               />
             </div>
 
@@ -793,16 +816,17 @@ export function ViewOnMapModule({
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
                 Sub-Category
               </label>
-              <SearchableSelect
+              <SearchableMultiSelect
                 ariaLabel="Filter map by Sub-Category"
-                value={subCategory}
+                values={subCategories}
                 onChange={(next) => {
-                  setSubCategory(next);
+                  setSubCategories(next);
                   setProductId('ALL');
                 }}
+                allLabel="All Sub-Categories"
                 options={subCategoryOptions}
                 searchPlaceholder="Search sub-category…"
-                className="min-w-[180px]"
+                className="min-w-[190px]"
               />
             </div>
 
@@ -824,8 +848,8 @@ export function ViewOnMapModule({
               <button
                 type="button"
                 onClick={() => {
-                  setCategory('ALL');
-                  setSubCategory('ALL');
+                  setCategories([]);
+                  setSubCategories([]);
                   setProductId('ALL');
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-medium bg-[#FAF9F5] border border-[#C6C1B5] text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors cursor-pointer"

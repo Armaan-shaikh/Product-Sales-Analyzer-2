@@ -25,8 +25,10 @@ import {
   formatPct,
   formatQuantity,
 } from '../lib/format.ts';
+import { isDefaultIgnoredCategory, toMultiList } from '../lib/filters.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { SearchableMultiSelect } from './SearchableMultiSelect.tsx';
 import {
   PERF_CLASSES,
   PERF_HEX,
@@ -38,11 +40,14 @@ import {
 
 interface ComparisonModuleProps {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
+  defaultCategory?: string;
+  defaultSubCategory?: string;
 }
 
 export function ProductComparisonModule({
@@ -52,29 +57,83 @@ export function ProductComparisonModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
+  defaultCategory = 'ALL',
+  defaultSubCategory = 'ALL',
 }: ComparisonModuleProps) {
   const [mode, setMode] = useState<'products' | 'locations'>('products');
   const [locationDimension, setLocationDimension] = useState<'region' | 'store'>('region');
-  const [locationRegion, setLocationRegion] = useState<string>(region);
+  const [locationRegions, setLocationRegions] = useState<string[]>(() => toMultiList(region));
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
+  const [divisions, setDivisions] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<ProductListItem[]>([]);
-  const [selectedNames, setSelectedNames] = useState<Record<string, { name: string; unit: string }>>({});
+  const [selectedNames, setSelectedNames] = useState<
+    Record<string, { name: string; unit: string; category: string; subCategory: string; division: string }>
+  >({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pickerSearch, setPickerSearch] = useState('');
   const [data, setData] = useState<ProductComparisonResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Sync location region with global region when user changes global scope
-  useEffect(() => {
-    setLocationRegion(region);
-  }, [region]);
+  const regionKey = Array.isArray(region) ? region.join('\x1e') : region;
+  const storeKey = Array.isArray(store) ? store.join('\x1e') : store;
+  const catKey = categories.join('\x1e');
+  const subKey = subCategories.join('\x1e');
+  const divKey = divisions.join('\x1e');
+  const locRegKey = locationRegions.join('\x1e');
 
-  const locationRegionOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Regions' },
-      ...overview.regions.map((r) => ({ value: r, label: r })),
-    ],
-    [overview.regions],
+  useEffect(() => {
+    setLocationRegions(toMultiList(region));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regionKey]);
+
+  useEffect(() => {
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
+  }, [defaultCategory, defaultSubCategory]);
+
+  const categoryOptions = useMemo(
+    () =>
+      overview.categories.map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
+    [overview.categories],
   );
+
+  const availableSubCategories = useMemo(() => {
+    if (categories.length === 0) return overview.subCategories;
+    const set = new Set<string>();
+    for (const c of categories) {
+      for (const sc of overview.categorySubCategories?.[c] || []) {
+        set.add(sc);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.subCategories;
+  }, [categories, overview.categorySubCategories, overview.subCategories]);
+
+  const availableDivisions = useMemo(() => {
+    if (subCategories.length === 0) return overview.divisions || [];
+    const set = new Set<string>();
+    for (const sc of subCategories) {
+      for (const div of overview.subCategoryDivisions?.[sc] || []) {
+        set.add(div);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.divisions || [];
+  }, [subCategories, overview.subCategoryDivisions, overview.divisions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,8 +141,12 @@ export function ProductComparisonModule({
       const qs = buildScopeQuery(region, store, {
         startDate,
         endDate,
+        category: categories,
+        subCategory: subCategories,
+        division: divisions,
+        includeIgnored,
         search: pickerSearch,
-        limit: 40,
+        limit: 60,
         sortBy: 'revenue',
       });
       apiJson<{ items: ProductListItem[] }>(`/api/products${qs}`).then((res) => {
@@ -92,7 +155,13 @@ export function ProductComparisonModule({
         setSelectedNames((prev) => {
           const next = { ...prev };
           for (const item of res.items) {
-            next[item.productId] = { name: item.name, unit: item.unit };
+            next[item.productId] = {
+              name: item.name,
+              unit: item.unit,
+              category: item.category,
+              subCategory: item.subCategory,
+              division: item.division || 'General',
+            };
           }
           return next;
         });
@@ -105,14 +174,16 @@ export function ProductComparisonModule({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [region, store, startDate, endDate, pickerSearch]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regionKey, storeKey, startDate, endDate, catKey, subKey, divKey, includeIgnored, pickerSearch]);
 
-  // When comparing across locations: if a specific region is chosen (either globally or in the local dropdown), show all stores in that region
-  const effectiveRegion = mode === 'locations' ? locationRegion : region;
+  const effectiveRegion = mode === 'locations' ? (locationRegions.length > 0 ? locationRegions : 'ALL') : region;
+  const globalRegKey = toMultiList(region).sort().join('\x1e');
+  const locSortedKey = [...locationRegions].sort().join('\x1e');
   const effectiveStore =
-    mode === 'locations' && locationRegion !== region ? 'ALL' : store;
+    mode === 'locations' && locSortedKey !== globalRegKey ? 'ALL' : store;
   const effectiveDimension =
-    mode === 'locations' && locationRegion !== 'ALL' ? 'store' : locationDimension;
+    mode === 'locations' && locationRegions.length > 0 ? 'store' : locationDimension;
 
   useEffect(() => {
     if (selectedIds.length === 0) return;
@@ -123,6 +194,10 @@ export function ProductComparisonModule({
       endDate,
       mode,
       locationDimension: effectiveDimension,
+      category: categories,
+      subCategory: subCategories,
+      division: divisions,
+      includeIgnored,
       productIds: (mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).join(','),
     });
     apiJson<ProductComparisonResponse>(`/api/analytics/comparison${qs}`)
@@ -135,7 +210,8 @@ export function ProductComparisonModule({
     return () => {
       cancelled = true;
     };
-  }, [effectiveRegion, effectiveStore, startDate, endDate, mode, effectiveDimension, selectedIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveRegion, effectiveStore, locRegKey, startDate, endDate, mode, effectiveDimension, catKey, subKey, divKey, includeIgnored, selectedIds]);
 
   const toggleProduct = (productId: string) => {
     if (mode === 'locations') {
@@ -151,11 +227,35 @@ export function ProductComparisonModule({
     });
   };
 
-  const filteredCatalog = catalog.slice(0, 30);
+  const selectedScopeSummary = useMemo(() => {
+    const chosen = selectedIds
+      .map((id) => selectedNames[id])
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+    const cats = new Set(chosen.map((c) => c.category));
+    const subs = new Set(chosen.map((c) => `${c.category} / ${c.subCategory}`));
+    if (cats.size > 1) {
+      return {
+        crossCategory: true,
+        label: `Comparing across ${cats.size} different categories`,
+      };
+    }
+    if (subs.size === 1 && chosen.length > 0) {
+      return {
+        crossCategory: false,
+        label: `Comparing within ${Array.from(subs)[0]}`,
+      };
+    }
+    return {
+      crossCategory: false,
+      label: cats.size === 1 ? `Comparing within ${Array.from(cats)[0]}` : '',
+    };
+  }, [selectedIds, selectedNames]);
+
+  const filteredCatalog = catalog.slice(0, 40);
 
   return (
     <div className="space-y-6">
-      {/* Mode Switcher & Product Selector */}
+      {/* Mode Switcher & Filters */}
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
@@ -183,16 +283,18 @@ export function ProductComparisonModule({
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
                 <span className="text-xs text-[#5E5C56]">Region</span>
-                <SearchableSelect
-                  ariaLabel="Filter region for store comparison"
-                  value={locationRegion}
-                  onChange={(nextReg) => {
-                    setLocationRegion(nextReg);
-                    if (nextReg !== 'ALL') {
+                <SearchableMultiSelect
+                  ariaLabel="Filter regions for store comparison"
+                  values={locationRegions}
+                  onChange={(nextRegs) => {
+                    setLocationRegions(nextRegs);
+                    if (nextRegs.length > 0) {
                       setLocationDimension('store');
                     }
                   }}
-                  options={locationRegionOptions}
+                  options={overview.regions.map((r) => ({ value: r, label: r }))}
+                  allLabel="All Regions"
+                  itemNoun="regions"
                   searchPlaceholder="Search region..."
                   variant="compact"
                   className="min-w-[165px]"
@@ -203,7 +305,7 @@ export function ProductComparisonModule({
                 <button
                   type="button"
                   onClick={() => {
-                    setLocationRegion('ALL');
+                    setLocationRegions([]);
                     setLocationDimension('region');
                   }}
                   className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
@@ -230,6 +332,56 @@ export function ProductComparisonModule({
           )}
         </div>
 
+        {/* Category → Sub-Category → Division Filters (Narrow picker or mix across categories) */}
+        <div className="pt-3 border-t border-[#EFECE5] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-semibold text-[#5E5C56]">Filter Picker:</span>
+            <SearchableMultiSelect
+              ariaLabel="Filter picker by categories"
+              values={categories}
+              onChange={(vals) => {
+                setCategories(vals);
+                setSubCategories([]);
+                setDivisions([]);
+              }}
+              options={categoryOptions}
+              allLabel="All Categories"
+              itemNoun="categories"
+              searchPlaceholder="Search category..."
+              variant="compact"
+              className="min-w-[165px] max-w-[235px]"
+            />
+            <SearchableMultiSelect
+              ariaLabel="Filter picker by sub-categories"
+              values={subCategories}
+              onChange={(vals) => {
+                setSubCategories(vals);
+                setDivisions([]);
+              }}
+              options={availableSubCategories.map((sc) => ({ value: sc, label: sc }))}
+              allLabel="All Sub-Categories"
+              itemNoun="sub-categories"
+              searchPlaceholder="Search sub-category..."
+              variant="compact"
+              className="min-w-[165px] max-w-[235px]"
+            />
+            <SearchableMultiSelect
+              ariaLabel="Filter picker by divisions"
+              values={divisions}
+              onChange={setDivisions}
+              options={availableDivisions.map((d) => ({ value: d, label: d }))}
+              allLabel="All Divisions"
+              itemNoun="divisions"
+              searchPlaceholder="Search division..."
+              variant="compact"
+              className="min-w-[145px] max-w-[215px]"
+            />
+          </div>
+          <span className="text-[11px] text-[#5E5C56]">
+            Pick from one sub-category/division or switch filters to compare across different categories.
+          </span>
+        </div>
+
         {/* Selected Product Controls */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-[#5E5C56] mr-1">
@@ -245,11 +397,22 @@ export function ProductComparisonModule({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#EFECE5] border border-[#C6C1B5] text-[#1C1C1A] hover:bg-[#E4E0D5] cursor-pointer"
               >
                 <span>{p?.name || id}</span>
-                {p?.unit && <span className="text-[#5E5C56] font-mono">({p.unit})</span>}
+                {p?.category && (
+                  <span className="text-[10px] text-[#5E5C56]">({p.category})</span>
+                )}
                 {mode === 'products' && selectedIds.length > 1 && <X className="w-3 h-3" />}
               </button>
             );
           })}
+          {mode === 'products' && selectedScopeSummary.label && (
+            <span
+              className={`ml-auto text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+                selectedScopeSummary.crossCategory ? 'perf-badge-avg' : 'perf-badge-good'
+              }`}
+            >
+              {selectedScopeSummary.label}
+            </span>
+          )}
         </div>
 
         {/* Quick Add Picker */}
@@ -260,29 +423,34 @@ export function ProductComparisonModule({
               type="text"
               value={pickerSearch}
               onChange={(e) => setPickerSearch(e.target.value)}
-              placeholder="Search products to add or compare..."
+              placeholder="Search products inside selected filters to add..."
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
             />
           </div>
-          <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-            {filteredCatalog.map((p) => {
-              const isSelected = selectedIds.includes(p.productId);
-              return (
-                <button
-                  key={p.productId}
-                  type="button"
-                  onClick={() => toggleProduct(p.productId)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#1C1C1A] text-white border-[#1C1C1A]'
-                      : 'bg-white text-[#5E5C56] border-[#DDD9CE] hover:border-[#1C1C1A] hover:text-[#1C1C1A]'
-                  }`}
-                >
-                  {!isSelected && <Plus className="w-3 h-3" />}
-                  <span>{p.name}</span>
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+            {filteredCatalog.length === 0 ? (
+              <span className="text-xs text-[#5E5C56]">No products match your current category/division filter.</span>
+            ) : (
+              filteredCatalog.map((p) => {
+                const isSelected = selectedIds.includes(p.productId);
+                return (
+                  <button
+                    key={p.productId}
+                    type="button"
+                    onClick={() => toggleProduct(p.productId)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#1C1C1A] text-white border-[#1C1C1A]'
+                        : 'bg-white text-[#5E5C56] border-[#DDD9CE] hover:border-[#1C1C1A] hover:text-[#1C1C1A]'
+                    }`}
+                    title={`${p.category} / ${p.subCategory} / ${p.division || 'General'}`}
+                  >
+                    {!isSelected && <Plus className="w-3 h-3" />}
+                    <span>{p.name}</span>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       </div>
@@ -315,7 +483,7 @@ export function ProductComparisonModule({
                 startDate={startDate}
                 endDate={endDate}
                 label="Download Graph"
-                extraParams={{ productIds: selectedIds.join(',') }}
+                extraParams={{ productIds: selectedIds.join(','), includeIgnored }}
               />
             </div>
             <div className="h-64">
@@ -370,7 +538,7 @@ export function ProductComparisonModule({
                 startDate={startDate}
                 endDate={endDate}
                 label="Download List"
-                extraParams={{ productIds: selectedIds.join(',') }}
+                extraParams={{ productIds: selectedIds.join(','), includeIgnored }}
               />
             </div>
             <div className="overflow-x-auto">
@@ -403,6 +571,7 @@ export function ProductComparisonModule({
                           </div>
                           <div className="text-xs text-[#5E5C56] pl-3.5">
                             {p.category} / {p.subCategory}
+                            {p.division ? ` / ${p.division}` : ''}
                           </div>
                         </td>
                         <td className="py-3 px-3 text-xs font-mono text-[#5E5C56]">
@@ -451,9 +620,9 @@ export function ProductComparisonModule({
                 {data.products[0]?.name || 'Selected Product'} — Performance Across{' '}
                 {effectiveDimension === 'region'
                   ? 'All Regions'
-                  : locationRegion === 'ALL'
+                  : locationRegions.length === 0
                     ? `All Stores (${(data.locationBreakdown || []).length})`
-                    : `${locationRegion} Stores (${(data.locationBreakdown || []).length})`}
+                    : `${locationRegions.join(', ')} Stores (${(data.locationBreakdown || []).length})`}
               </h3>
               <p className="text-xs text-[#5E5C56]">
                 Unit: {data.products[0]?.unit || '—'} · Avg MRP:{' '}
@@ -470,6 +639,7 @@ export function ProductComparisonModule({
               extraParams={{
                 locationDimension: effectiveDimension,
                 productIds: selectedIds.slice(0, 1).join(','),
+                includeIgnored,
               }}
             />
           </div>
@@ -545,17 +715,18 @@ export function ProductComparisonModule({
 
 interface TopOfStoreModuleProps {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   defaultTopN: number;
   defaultBottomN: number;
   initialTopN?: { count: number; nonce: number } | null;
   currencySymbol: string;
+  includeIgnored?: boolean;
   defaultCategory?: string;
   defaultSubCategory?: string;
-  onScopeChange: (nextRegion: string, nextStore: string) => void;
+  onScopeChange: (nextRegions: string[], nextStores: string[]) => void;
   onSelectProduct: (productId: string) => void;
 }
 
@@ -569,18 +740,27 @@ export function TopOfStoreModule({
   defaultBottomN,
   initialTopN,
   currencySymbol,
+  includeIgnored = false,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
   onScopeChange,
   onSelectProduct,
 }: TopOfStoreModuleProps) {
-  const [category, setCategory] = useState(defaultCategory);
-  const [subCategory, setSubCategory] = useState(defaultSubCategory);
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
+  const [divisions, setDivisions] = useState<string[]>([]);
 
   useEffect(() => {
-    setCategory(defaultCategory || 'ALL');
-    setSubCategory(defaultSubCategory || 'ALL');
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
   }, [defaultCategory, defaultSubCategory]);
+
   const [topN, setTopN] = useState(() =>
     initialTopN ? Math.min(100, Math.max(10, initialTopN.count)) : defaultTopN,
   );
@@ -595,51 +775,52 @@ export function TopOfStoreModule({
     }
   }, [initialTopN]);
 
+  const regionList = useMemo(() => toMultiList(region), [region]);
+  const storeList = useMemo(() => toMultiList(store), [store]);
+
   const visibleStores = useMemo(
-    () => (region === 'ALL' ? overview.stores : overview.stores.filter((s) => s.region === region)),
-    [overview.stores, region],
-  );
-
-  const regionOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Regions' },
-      ...overview.regions.map((r) => ({ value: r, label: r })),
-    ],
-    [overview.regions],
-  );
-
-  const storeOptions = useMemo(
-    () => [
-      { value: 'ALL', label: `All Stores (${visibleStores.length})` },
-      ...visibleStores.map((st) => ({
-        value: st.storeKey,
-        label: st.storeName,
-        hint: st.storeCode,
-      })),
-    ],
-    [visibleStores],
+    () =>
+      regionList.length === 0
+        ? overview.stores
+        : overview.stores.filter((s) => regionList.includes(s.region)),
+    [overview.stores, regionList],
   );
 
   const categoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Categories' },
-      ...overview.categories.map((c) => ({ value: c, label: c })),
-    ],
+    () =>
+      overview.categories.map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
     [overview.categories],
   );
 
   const availableSubCategories = useMemo(() => {
-    if (category === 'ALL') return overview.subCategories;
-    return overview.categorySubCategories?.[category] || overview.subCategories;
-  }, [category, overview.categorySubCategories, overview.subCategories]);
+    if (categories.length === 0) return overview.subCategories;
+    const set = new Set<string>();
+    for (const c of categories) {
+      for (const sc of overview.categorySubCategories?.[c] || []) {
+        set.add(sc);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.subCategories;
+  }, [categories, overview.categorySubCategories, overview.subCategories]);
 
-  const subCategoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Sub-Categories' },
-      ...availableSubCategories.map((sc) => ({ value: sc, label: sc })),
-    ],
-    [availableSubCategories],
-  );
+  const availableDivisions = useMemo(() => {
+    if (subCategories.length === 0) return overview.divisions || [];
+    const set = new Set<string>();
+    for (const sc of subCategories) {
+      for (const div of overview.subCategoryDivisions?.[sc] || []) {
+        set.add(div);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.divisions || [];
+  }, [subCategories, overview.subCategoryDivisions, overview.divisions]);
 
   const topNOptions = useMemo(
     () => [
@@ -663,14 +844,22 @@ export function TopOfStoreModule({
     [],
   );
 
+  const regionKey = regionList.join('\x1e');
+  const storeKey = storeList.join('\x1e');
+  const catKey = categories.join('\x1e');
+  const subKey = subCategories.join('\x1e');
+  const divKey = divisions.join('\x1e');
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, store, {
       startDate,
       endDate,
-      category,
-      subCategory,
+      category: categories,
+      subCategory: subCategories,
+      division: divisions,
+      includeIgnored,
       topN,
       bottomN,
       metric,
@@ -685,19 +874,32 @@ export function TopOfStoreModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, startDate, endDate, category, subCategory, topN, bottomN, metric]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regionKey, storeKey, startDate, endDate, catKey, subKey, divKey, includeIgnored, topN, bottomN, metric]);
+
+  const exportParams = {
+    category: categories,
+    subCategory: subCategories,
+    division: divisions,
+    includeIgnored,
+    topN,
+    bottomN,
+    metric,
+  };
 
   return (
     <div className="space-y-6">
-      {/* Store / Region / Category & Top/Bottom Controls */}
-      <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 flex flex-wrap items-end gap-4">
+      {/* Store / Region / Category / Sub-Category / Division Controls */}
+      <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 flex flex-wrap items-end gap-3.5">
         <div>
           <label className="block text-xs text-[#5E5C56] mb-1">Region</label>
-          <SearchableSelect
-            ariaLabel="Region"
-            value={region}
-            onChange={(val) => onScopeChange(val, 'ALL')}
-            options={regionOptions}
+          <SearchableMultiSelect
+            ariaLabel="Regions"
+            values={regionList}
+            onChange={(vals) => onScopeChange(vals, [])}
+            options={overview.regions.map((r) => ({ value: r, label: r }))}
+            allLabel="All Regions"
+            itemNoun="regions"
             searchPlaceholder="Search region..."
             variant="compact"
             className="min-w-[155px]"
@@ -706,27 +908,36 @@ export function TopOfStoreModule({
 
         <div>
           <label className="block text-xs text-[#5E5C56] mb-1">Store</label>
-          <SearchableSelect
-            ariaLabel="Store"
-            value={store}
-            onChange={(val) => onScopeChange(region, val)}
-            options={storeOptions}
+          <SearchableMultiSelect
+            ariaLabel="Stores"
+            values={storeList}
+            onChange={(vals) => onScopeChange(regionList, vals)}
+            options={visibleStores.map((st) => ({
+              value: st.storeKey,
+              label: st.storeName,
+              hint: st.storeCode,
+            }))}
+            allLabel={`All Stores (${visibleStores.length})`}
+            itemNoun="stores"
             searchPlaceholder="Search store..."
             variant="compact"
-            className="min-w-[200px] max-w-[260px]"
+            className="min-w-[190px] max-w-[260px]"
           />
         </div>
 
         <div>
           <label className="block text-xs text-[#5E5C56] mb-1">Category</label>
-          <SearchableSelect
-            ariaLabel="Category"
-            value={category}
-            onChange={(val) => {
-              setCategory(val);
-              setSubCategory('ALL');
+          <SearchableMultiSelect
+            ariaLabel="Categories"
+            values={categories}
+            onChange={(vals) => {
+              setCategories(vals);
+              setSubCategories([]);
+              setDivisions([]);
             }}
             options={categoryOptions}
+            allLabel="All Categories"
+            itemNoun="categories"
             searchPlaceholder="Search category..."
             variant="compact"
             className="min-w-[155px] max-w-[220px]"
@@ -735,14 +946,34 @@ export function TopOfStoreModule({
 
         <div>
           <label className="block text-xs text-[#5E5C56] mb-1">Sub-Category</label>
-          <SearchableSelect
-            ariaLabel="Sub-Category"
-            value={subCategory}
-            onChange={setSubCategory}
-            options={subCategoryOptions}
+          <SearchableMultiSelect
+            ariaLabel="Sub-Categories"
+            values={subCategories}
+            onChange={(vals) => {
+              setSubCategories(vals);
+              setDivisions([]);
+            }}
+            options={availableSubCategories.map((sc) => ({ value: sc, label: sc }))}
+            allLabel="All Sub-Categories"
+            itemNoun="sub-categories"
             searchPlaceholder="Search sub-category..."
             variant="compact"
-            className="min-w-[165px] max-w-[220px]"
+            className="min-w-[160px] max-w-[220px]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs text-[#5E5C56] mb-1">Division</label>
+          <SearchableMultiSelect
+            ariaLabel="Divisions"
+            values={divisions}
+            onChange={setDivisions}
+            options={availableDivisions.map((d) => ({ value: d, label: d }))}
+            allLabel="All Divisions"
+            itemNoun="divisions"
+            searchPlaceholder="Search division..."
+            variant="compact"
+            className="min-w-[140px] max-w-[200px]"
           />
         </div>
 
@@ -754,7 +985,7 @@ export function TopOfStoreModule({
             onChange={(val) => setTopN(Number(val))}
             options={topNOptions}
             variant="compact"
-            className="w-[110px] font-mono"
+            className="w-[105px] font-mono"
           />
         </div>
 
@@ -766,7 +997,7 @@ export function TopOfStoreModule({
             onChange={(val) => setBottomN(Number(val))}
             options={bottomNOptions}
             variant="compact"
-            className="w-[125px] font-mono"
+            className="w-[115px] font-mono"
           />
         </div>
 
@@ -817,7 +1048,7 @@ export function TopOfStoreModule({
                 startDate={startDate}
                 endDate={endDate}
                 label={`Download Top ${data.topProducts.length}`}
-                extraParams={{ category, subCategory, topN, bottomN, metric }}
+                extraParams={exportParams}
               />
             </div>
             <div className="max-h-[600px] overflow-y-auto">
@@ -887,7 +1118,7 @@ export function TopOfStoreModule({
                 startDate={startDate}
                 endDate={endDate}
                 label={`Download Bottom ${data.bottomProducts.length}`}
-                extraParams={{ category, subCategory, topN, bottomN, metric }}
+                extraParams={exportParams}
               />
             </div>
             <div className="max-h-[600px] overflow-y-auto">

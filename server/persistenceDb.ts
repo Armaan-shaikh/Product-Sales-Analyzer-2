@@ -102,6 +102,7 @@ interface SerializedProductMeta {
   name: string;
   category: string;
   subCategory: string;
+  division?: string;
   brand: string;
   unit: string;
   size: string;
@@ -189,6 +190,7 @@ function serializeMetaSection(slice: DatasetSlice): Buffer {
         name: p.name,
         category: p.category,
         subCategory: p.subCategory,
+        division: p.division || '',
         brand: p.brand,
         unit: p.unit,
         size: p.size,
@@ -632,6 +634,7 @@ class PersistenceDatabase {
           for (const [k, p] of meta.products) {
             products.set(k, {
               ...p,
+              division: p.division || '',
               namesSeen: new Set(p.namesSeen),
               categoriesSeen: new Set(p.categoriesSeen),
               unitsSeen: new Set(p.unitsSeen),

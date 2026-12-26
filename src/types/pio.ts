@@ -82,12 +82,15 @@ export interface WorkspaceOverview {
   stores: StoreOption[];
   categories: string[];
   subCategories: string[];
+  divisions: string[];
+  ignoredCategories: string[];
   brands: string[];
   units: string[];
   dateRange: { min: string; max: string } | null;
   fullDateRange?: { min: string; max: string } | null;
   observedDays: number;
   categorySubCategories: Record<string, string[]>;
+  subCategoryDivisions: Record<string, string[]>;
   totals: {
     rows: number;
     orders: number;
@@ -117,6 +120,7 @@ export interface ProductListItem {
   name: string;
   category: string;
   subCategory: string;
+  division: string;
   brand: string;
   unit: string;
   size: string;
@@ -247,6 +251,32 @@ export interface ContributionResponse {
     ordersSharePct: number;
     cumulativeRevenuePct: number;
   }>;
+  subCategoryDrilldown: Array<{
+    category: string;
+    subCategory: string;
+    revenue: number;
+    quantity: number;
+    orders: number;
+    productCount: number;
+    revenueShareOfCategoryPct: number;
+    revenueShareOverallPct: number;
+    quantityShareOverallPct: number;
+    ordersShareOverallPct: number;
+    products: Array<{
+      productId: string;
+      name: string;
+      division: string;
+      unit: string;
+      revenue: number;
+      quantity: number;
+      orders: number;
+      shareWithinSubCategoryPct: number;
+      qtyShareWithinSubCategoryPct: number;
+      ordersShareWithinSubCategoryPct: number;
+      shareWithinCategoryPct: number;
+      overallSharePct: number;
+    }>;
+  }>;
 }
 
 export interface ConcentrationRankedProduct {
@@ -295,6 +325,31 @@ export interface ConcentrationResponse {
     revenue: number;
   }>;
   rankedProducts: ConcentrationRankedProduct[];
+  selectedCategories?: string[];
+  overallComparison?: {
+    totalProducts: number;
+    totalRevenue: number;
+    totalQuantity: number;
+    hhiIndex: number;
+    hhiLabel: 'Low Concentration' | 'Moderate Concentration' | 'High Concentration';
+    productsFor50Pct: number;
+    productsFor80Pct: number;
+    productsFor90Pct: number;
+    topBuckets: Array<{
+      label: string;
+      count: number;
+      revenue: number;
+      revenueSharePct: number;
+      quantitySharePct: number;
+    }>;
+    paretoCurve: Array<{
+      rank: number;
+      productPct: number;
+      cumulativeRevenuePct: number;
+      cumulativeQuantityPct: number;
+      productName: string;
+    }>;
+  } | null;
 }
 
 export interface ProductComparisonResponse {
@@ -304,6 +359,7 @@ export interface ProductComparisonResponse {
     name: string;
     category: string;
     subCategory: string;
+    division: string;
     brand: string;
     unit: string;
     size: string;
@@ -369,12 +425,20 @@ export interface ProductStoreForecastItem {
   avgPricePerUnit: number;
   dailyBaselineRevenue: number;
   dailyBaselineQuantity: number;
+  observedMinDailyRevenue: number;
+  observedAvgDailyRevenue: number;
+  observedMaxDailyRevenue: number;
+  observedMinDailyQuantity: number;
+  observedAvgDailyQuantity: number;
+  observedMaxDailyQuantity: number;
   momentumPct: number;
   forecastDays: number;
   forecastRevenue: number;
   forecastRevenueLow: number;
   forecastRevenueHigh: number;
   forecastQuantity: number;
+  forecastQuantityLow: number;
+  forecastQuantityHigh: number;
   forecastOrders: number;
   forecast50dRevenue: number;
   forecast50dRevenueLow: number;

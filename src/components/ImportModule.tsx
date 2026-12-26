@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
-  BarChart3,
   Box,
   CalendarClock,
   CalendarRange,
@@ -56,8 +55,8 @@ interface ImportModuleProps {
   overview: WorkspaceOverview | null;
   activeJobs: IngestJob[];
   uploadTransfers: UploadTransfer[];
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
@@ -83,16 +82,9 @@ const MODULE_LAUNCHERS: Array<{
 }> = [
   {
     id: 'product-info',
-    title: 'Product Info',
-    description: 'Browse items by category or brand and check sales, best store, and slowest store.',
+    title: 'Product Info & Sales',
+    description: 'Browse catalog details, store highs/lows, sales rankings, daily trends, and regional comparisons in one unit.',
     icon: Box,
-    accent: 'good',
-  },
-  {
-    id: 'product-sales',
-    title: 'Product Sales',
-    description: 'Rank items by sales value, quantity sold, or no. of bills with daily trends.',
-    icon: BarChart3,
     accent: 'good',
   },
   {

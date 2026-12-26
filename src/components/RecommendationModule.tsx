@@ -31,17 +31,20 @@ import {
   formatPct,
   formatQuantity,
 } from '../lib/format.ts';
+import { isDefaultIgnoredCategory, toMultiList } from '../lib/filters.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { SearchableMultiSelect } from './SearchableMultiSelect.tsx';
 import { PERF_CLASSES, PERF_HEX, classifyAction, classifyScore } from '../lib/performance.ts';
 
 interface RecommendationModuleProps {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
   initialProductId?: string | null;
   defaultCategory?: string;
   defaultSubCategory?: string;
@@ -54,37 +57,64 @@ export function RecommendationModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
   initialProductId,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
 }: RecommendationModuleProps) {
   const [mode, setMode] = useState<'store' | 'product'>('store');
 
+  const globalRegionList = useMemo(() => toMultiList(region), [region]);
+  const globalStoreList = useMemo(() => toMultiList(store), [store]);
+
+  const [selectedRegions, setSelectedRegions] = useState<string[]>(() => globalRegionList);
+  const [selectedStores, setSelectedStores] = useState<string[]>(() => globalStoreList);
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
+  const [divisions, setDivisions] = useState<string[]>([]);
+
+  useEffect(() => {
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
+  }, [defaultCategory, defaultSubCategory]);
+
+  const gRegKey = globalRegionList.join('\x1e');
+  const gStoreKey = globalStoreList.join('\x1e');
+
+  useEffect(() => {
+    setSelectedRegions(globalRegionList);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gRegKey]);
+
+  useEffect(() => {
+    setSelectedStores(globalStoreList);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gStoreKey]);
+
   const storesInRegion = useMemo(() => {
     const list =
-      region === 'ALL'
+      selectedRegions.length === 0
         ? overview.stores
-        : overview.stores.filter((s) => s.region === region);
+        : overview.stores.filter((s) => selectedRegions.includes(s.region));
     return [...list].sort((a, b) => b.revenue - a.revenue);
-  }, [overview.stores, region]);
-
-  const [selectedStore, setSelectedStore] = useState<string>(() => {
-    if (store !== 'ALL') return store;
-    return storesInRegion[0]?.storeKey || 'ALL';
-  });
+  }, [overview.stores, selectedRegions]);
 
   const [productCatalog, setProductCatalog] = useState<ProductListItem[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<string>(initialProductId || '');
   const [data, setData] = useState<RecommendationResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (store !== 'ALL') {
-      setSelectedStore(store);
-    } else if (!storesInRegion.some((s) => s.storeKey === selectedStore)) {
-      setSelectedStore(storesInRegion[0]?.storeKey || 'ALL');
-    }
-  }, [region, store, storesInRegion, selectedStore]);
+  const catKey = categories.join('\x1e');
+  const subKey = subCategories.join('\x1e');
+  const divKey = divisions.join('\x1e');
+  const selRegKey = selectedRegions.join('\x1e');
+  const selStoreKey = selectedStores.join('\x1e');
 
   // Fetch top products for the By-Product selector dropdown
   useEffect(() => {
@@ -92,8 +122,10 @@ export function RecommendationModule({
     const qs = buildScopeQuery('ALL', 'ALL', {
       startDate,
       endDate,
-      category: defaultCategory !== 'ALL' ? defaultCategory : undefined,
-      subCategory: defaultSubCategory !== 'ALL' ? defaultSubCategory : undefined,
+      category: categories,
+      subCategory: subCategories,
+      division: divisions,
+      includeIgnored,
       sortBy: 'revenue',
       limit: 350,
     });
@@ -112,19 +144,29 @@ export function RecommendationModule({
     return () => {
       cancelled = true;
     };
-  }, [selectedProductId, startDate, endDate, defaultCategory, defaultSubCategory]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProductId, startDate, endDate, catKey, subKey, divKey, includeIgnored]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     const qs =
       mode === 'store'
-        ? buildScopeQuery(region, selectedStore, { startDate, endDate, mode: 'store' })
+        ? buildScopeQuery(selectedRegions, selectedStores, {
+            startDate,
+            endDate,
+            mode: 'store',
+            category: categories,
+            subCategory: subCategories,
+            division: divisions,
+            includeIgnored,
+          })
         : buildScopeQuery('ALL', 'ALL', {
             startDate,
             endDate,
             mode: 'product',
             productId: selectedProductId || undefined,
+            includeIgnored,
           });
 
     apiJson<RecommendationResponse>(`/api/analytics/recommendation${qs}`)
@@ -147,7 +189,44 @@ export function RecommendationModule({
     return () => {
       cancelled = true;
     };
-  }, [mode, region, selectedStore, selectedProductId, startDate, endDate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, selRegKey, selStoreKey, catKey, subKey, divKey, includeIgnored, selectedProductId, startDate, endDate]);
+
+  const categoryOptions = useMemo(
+    () =>
+      overview.categories.map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
+    [overview.categories],
+  );
+
+  const availableSubCategories = useMemo(() => {
+    if (categories.length === 0) return overview.subCategories;
+    const set = new Set<string>();
+    for (const c of categories) {
+      for (const sc of overview.categorySubCategories?.[c] || []) {
+        set.add(sc);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.subCategories;
+  }, [categories, overview.categorySubCategories, overview.subCategories]);
+
+  const availableDivisions = useMemo(() => {
+    if (subCategories.length === 0) return overview.divisions || [];
+    const set = new Set<string>();
+    for (const sc of subCategories) {
+      for (const div of overview.subCategoryDivisions?.[sc] || []) {
+        set.add(div);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.divisions || [];
+  }, [subCategories, overview.subCategoryDivisions, overview.divisions]);
 
   const storeOptions = useMemo(
     () =>
@@ -169,22 +248,7 @@ export function RecommendationModule({
     [productCatalog],
   );
 
-  const storeView = useMemo(() => {
-    const raw = data?.mode === 'store' ? data.storeView : undefined;
-    if (!raw) return undefined;
-    if (defaultCategory === 'ALL' && defaultSubCategory === 'ALL') return raw;
-    const matchCat = (item: { category: string; subCategory: string }) => {
-      if (defaultCategory !== 'ALL' && item.category !== defaultCategory) return false;
-      if (defaultSubCategory !== 'ALL' && item.subCategory !== defaultSubCategory) return false;
-      return true;
-    };
-    return {
-      ...raw,
-      prioritizeBuyMore: raw.prioritizeBuyMore.filter(matchCat),
-      introduceOpportunities: raw.introduceOpportunities.filter(matchCat),
-      dropOrReduce: raw.dropOrReduce.filter(matchCat),
-    };
-  }, [data, defaultCategory, defaultSubCategory]);
+  const storeView = data?.mode === 'store' ? data.storeView : undefined;
   const productView = data?.mode === 'product' ? data.productView : undefined;
 
   const storeScoreChartData = useMemo(() => {
@@ -252,21 +316,60 @@ export function RecommendationModule({
 
         {mode === 'store' ? (
           <div className="flex flex-wrap items-center gap-2.5">
-            <label
-              htmlFor="rec-store-select"
-              className="text-xs font-medium text-[#5E5C56]"
-            >
-              Store:
-            </label>
-            <SearchableSelect
+            <SearchableMultiSelect
+              ariaLabel="Select regions for recommendations"
+              values={selectedRegions}
+              onChange={(vals) => {
+                setSelectedRegions(vals);
+                setSelectedStores([]);
+              }}
+              options={overview.regions.map((r) => ({ value: r, label: r }))}
+              allLabel="All Regions"
+              itemNoun="regions"
+              searchPlaceholder="Search region..."
+              variant="compact"
+              className="min-w-[155px]"
+            />
+            <SearchableMultiSelect
               id="rec-store-select"
-              ariaLabel="Select store for recommendations"
-              value={selectedStore}
-              onChange={setSelectedStore}
+              ariaLabel="Select stores for recommendations"
+              values={selectedStores}
+              onChange={setSelectedStores}
               options={storeOptions}
+              allLabel={`All Stores (${storesInRegion.length})`}
+              itemNoun="stores"
               searchPlaceholder="Search store..."
               variant="compact"
-              className="w-[260px]"
+              className="min-w-[205px] max-w-[270px]"
+            />
+            <SearchableMultiSelect
+              ariaLabel="Filter categories"
+              values={categories}
+              onChange={(vals) => {
+                setCategories(vals);
+                setSubCategories([]);
+                setDivisions([]);
+              }}
+              options={categoryOptions}
+              allLabel="All Categories"
+              itemNoun="categories"
+              searchPlaceholder="Search category..."
+              variant="compact"
+              className="min-w-[150px] max-w-[215px]"
+            />
+            <SearchableMultiSelect
+              ariaLabel="Filter sub-categories"
+              values={subCategories}
+              onChange={(vals) => {
+                setSubCategories(vals);
+                setDivisions([]);
+              }}
+              options={availableSubCategories.map((sc) => ({ value: sc, label: sc }))}
+              allLabel="All Sub-Categories"
+              itemNoun="sub-categories"
+              searchPlaceholder="Search sub-category..."
+              variant="compact"
+              className="min-w-[150px] max-w-[215px]"
             />
           </div>
         ) : (
@@ -301,7 +404,7 @@ export function RecommendationModule({
           {/* KPI Summary Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Selected Store</div>
+              <div className="text-xs text-[#5E5C56]">Selected Scope</div>
               <div className="text-base font-semibold text-[#1C1C1A] mt-1 truncate">
                 {storeView.storeName}
               </div>
@@ -366,11 +469,12 @@ export function RecommendationModule({
                   </span>
                   <ExportXlsxButton
                     list="recommendation-store-priority"
-                    region={region}
-                    store={selectedStore}
+                    region={selectedRegions}
+                    store={selectedStores}
                     startDate={startDate}
                     endDate={endDate}
                     label="Download Graph"
+                    extraParams={{ category: categories, subCategory: subCategories, division: divisions, includeIgnored }}
                   />
                 </div>
               </div>
@@ -457,11 +561,12 @@ export function RecommendationModule({
               </div>
               <ExportXlsxButton
                 list="recommendation-store-buy"
-                region={region}
-                store={selectedStore}
+                region={selectedRegions}
+                store={selectedStores}
                 startDate={startDate}
                 endDate={endDate}
                 label="Download Buy List"
+                extraParams={{ category: categories, subCategory: subCategories, division: divisions, includeIgnored }}
               />
             </div>
 
@@ -589,11 +694,12 @@ export function RecommendationModule({
               </div>
               <ExportXlsxButton
                 list="recommendation-store-drop"
-                region={region}
-                store={selectedStore}
+                region={selectedRegions}
+                store={selectedStores}
                 startDate={startDate}
                 endDate={endDate}
                 label="Download Drop List"
+                extraParams={{ category: categories, subCategory: subCategories, division: divisions, includeIgnored }}
               />
             </div>
 

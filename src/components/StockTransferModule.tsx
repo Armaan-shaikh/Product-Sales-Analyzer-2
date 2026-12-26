@@ -54,12 +54,13 @@ import {
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { QuebusterSyncModal } from './QuebusterSyncModal.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { multiCacheKey, toMultiList } from '../lib/filters.ts';
 
 interface StockTransferModuleProps {
   overview: WorkspaceOverview | null;
   canEdit?: boolean;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
@@ -124,6 +125,13 @@ export function StockTransferModule({
   defaultSubCategory = 'ALL',
   onNavigate,
 }: StockTransferModuleProps) {
+  const regionList = useMemo(() => toMultiList(region), [region]);
+  const storeList = useMemo(() => toMultiList(store), [store]);
+  const regionStr = regionList.length === 1 ? regionList[0] : 'ALL';
+  const storeStr = storeList.length === 1 ? storeList[0] : 'ALL';
+  const regionKey = multiCacheKey(regionList);
+  const storeKey = multiCacheKey(storeList);
+
   const defaultReportDate = useMemo(
     () => overview?.dateRange?.max || new Date().toISOString().slice(0, 10),
     [overview?.dateRange?.max],
@@ -190,8 +198,8 @@ export function StockTransferModule({
 
   // Keep local store filter aligned if global top-bar store changes
   useEffect(() => {
-    setLocalStoreFilter(store);
-  }, [store]);
+    setLocalStoreFilter(storeStr);
+  }, [storeStr, storeKey]);
 
   // Clear local snapshot state when workspace Reset is confirmed in top bar
   useEffect(() => {
@@ -217,13 +225,13 @@ export function StockTransferModule({
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const effectiveStore = localStoreFilter !== 'ALL' ? localStoreFilter : store;
+  const effectiveStore = localStoreFilter !== 'ALL' ? localStoreFilter : storeStr;
 
   const querySignature = useMemo(
     () =>
-      `${region}|${effectiveStore}|${startDate}|${endDate}|${categoryFilter}|${subCategoryFilter}|${coverDays}|${urgentDays}|${statusFilter}|${debouncedSearch}|${pioFingerprint}|${resetNonce}`,
+      `${regionKey}|${effectiveStore}|${startDate}|${endDate}|${categoryFilter}|${subCategoryFilter}|${coverDays}|${urgentDays}|${maxDistanceKm}|${statusFilter}|${debouncedSearch}|${pioFingerprint}|${resetNonce}`,
     [
-      region,
+      regionKey,
       effectiveStore,
       startDate,
       endDate,
@@ -250,7 +258,7 @@ export function StockTransferModule({
       setError(null);
 
       try {
-        const qs = buildScopeQuery(region, effectiveStore, {
+        const qs = buildScopeQuery(regionStr, effectiveStore, {
           startDate,
           endDate,
           category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
@@ -281,7 +289,7 @@ export function StockTransferModule({
       }
     },
     [
-      region,
+      regionStr,
       effectiveStore,
       startDate,
       endDate,

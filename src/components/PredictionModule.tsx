@@ -10,9 +10,6 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  ArrowDownRight,
-  ArrowRight,
-  ArrowUpRight,
   Calculator,
   CalendarDays,
   CalendarRange,
@@ -33,8 +30,10 @@ import {
   formatQuantity,
   formatShortDate,
 } from '../lib/format.ts';
+import { isDefaultIgnoredCategory, toMultiList } from '../lib/filters.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { SearchableMultiSelect } from './SearchableMultiSelect.tsx';
 import {
   PERF_CLASSES,
   PERF_HEX,
@@ -46,11 +45,12 @@ const FORECAST_DAY_PRESETS = [7, 15, 30, 45, 60, 90];
 
 interface PredictionModuleProps {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
   initialProductId?: string | null;
   defaultCategory?: string;
   defaultSubCategory?: string;
@@ -63,22 +63,30 @@ export function PredictionModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
   initialProductId,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
 }: PredictionModuleProps) {
+  const regionList = useMemo(() => toMultiList(region), [region]);
+  const storeList = useMemo(() => toMultiList(store), [store]);
+
   const storesInRegion = useMemo(() => {
     const list =
-      region === 'ALL'
+      regionList.length === 0
         ? overview.stores
-        : overview.stores.filter((s) => s.region === region);
+        : overview.stores.filter((s) => regionList.includes(s.region));
     return [...list].sort((a, b) => b.revenue - a.revenue);
-  }, [overview.stores, region]);
+  }, [overview.stores, regionList]);
 
-  const [localStore, setLocalStore] = useState<string>(() => {
-    if (store !== 'ALL') return store;
-    return storesInRegion[0]?.storeKey || 'ALL';
-  });
+  const [localStores, setLocalStores] = useState<string[]>(() => storeList);
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
+  const [divisions, setDivisions] = useState<string[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<string>(initialProductId || '');
   const [forecastDays, setForecastDays] = useState<number>(30);
   const [daysInput, setDaysInput] = useState<string>('30');
@@ -89,15 +97,17 @@ export function PredictionModule({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (store !== 'ALL') {
-      setLocalStore(store);
-    } else if (
-      localStore !== 'ALL' &&
-      !storesInRegion.some((s) => s.storeKey === localStore)
-    ) {
-      setLocalStore(storesInRegion[0]?.storeKey || 'ALL');
-    }
-  }, [region, store, storesInRegion, localStore]);
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
+  }, [defaultCategory, defaultSubCategory]);
+
+  const storeKeyStr = storeList.join('\x1e');
+  useEffect(() => {
+    setLocalStores(storeList);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeKeyStr]);
 
   useEffect(() => {
     if (initialProductId) {
@@ -128,12 +138,22 @@ export function PredictionModule({
     }
   };
 
+  const regionKey = regionList.join('\x1e');
+  const localStoreKey = localStores.join('\x1e');
+  const catKey = categories.join('\x1e');
+  const subKey = subCategories.join('\x1e');
+  const divKey = divisions.join('\x1e');
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, localStore, {
+    const qs = buildScopeQuery(region, localStores, {
       startDate,
       endDate,
+      category: categories,
+      subCategory: subCategories,
+      division: divisions,
+      includeIgnored,
       productId: selectedProductId || undefined,
       forecastDays,
       limit: 250,
@@ -153,34 +173,63 @@ export function PredictionModule({
     return () => {
       cancelled = true;
     };
-  }, [region, localStore, startDate, endDate, selectedProductId, forecastDays]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regionKey, localStoreKey, startDate, endDate, catKey, subKey, divKey, includeIgnored, selectedProductId, forecastDays]);
+
+  const categoryOptions = useMemo(
+    () =>
+      overview.categories.map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
+    [overview.categories],
+  );
+
+  const availableSubCategories = useMemo(() => {
+    if (categories.length === 0) return overview.subCategories;
+    const set = new Set<string>();
+    for (const c of categories) {
+      for (const sc of overview.categorySubCategories?.[c] || []) {
+        set.add(sc);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.subCategories;
+  }, [categories, overview.categorySubCategories, overview.subCategories]);
+
+  const availableDivisions = useMemo(() => {
+    if (subCategories.length === 0) return overview.divisions || [];
+    const set = new Set<string>();
+    for (const sc of subCategories) {
+      for (const div of overview.subCategoryDivisions?.[sc] || []) {
+        set.add(div);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.divisions || [];
+  }, [subCategories, overview.subCategoryDivisions, overview.divisions]);
 
   const storeOptions = useMemo(
-    () => [
-      { value: 'ALL', label: `All Stores (${storesInRegion.length})` },
-      ...storesInRegion.map((s) => ({
+    () =>
+      storesInRegion.map((s) => ({
         value: s.storeKey,
         label: s.storeName,
         hint: s.region,
       })),
-    ],
     [storesInRegion],
   );
 
   const productOptions = useMemo(
     () =>
-      (data?.products || [])
-        .filter((p) => {
-          if (defaultCategory !== 'ALL' && p.category !== defaultCategory) return false;
-          if (defaultSubCategory !== 'ALL' && p.subCategory !== defaultSubCategory) return false;
-          return true;
-        })
-        .map((p) => ({
-          value: p.productId,
-          label: p.productName,
-          hint: p.category,
-        })),
-    [data?.products, defaultCategory, defaultSubCategory],
+      (data?.products || []).map((p) => ({
+        value: p.productId,
+        label: p.productName,
+        hint: p.category,
+      })),
+    [data?.products],
   );
 
   const trendOptions = useMemo(
@@ -197,8 +246,6 @@ export function PredictionModule({
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.products.filter((p) => {
-      if (defaultCategory !== 'ALL' && p.category !== defaultCategory) return false;
-      if (defaultSubCategory !== 'ALL' && p.subCategory !== defaultSubCategory) return false;
       if (trendFilter !== 'ALL' && p.trend !== trendFilter) return false;
       if (!q) return true;
       return (
@@ -208,7 +255,7 @@ export function PredictionModule({
         p.brand.toLowerCase().includes(q)
       );
     });
-  }, [data, search, trendFilter, defaultCategory, defaultSubCategory]);
+  }, [data, search, trendFilter]);
 
   const chartSeriesData = useMemo(() => {
     if (!data) return [];
@@ -283,6 +330,8 @@ export function PredictionModule({
   const expectedLow = selected ? selected.forecastRevenueLow : 0;
   const expectedHigh = selected ? selected.forecastRevenueHigh : 0;
   const expectedQty = selected ? selected.forecastQuantity : 0;
+  const expectedQtyLow = selected?.forecastQuantityLow ?? expectedQty * 0.85;
+  const expectedQtyHigh = selected?.forecastQuantityHigh ?? expectedQty * 1.15;
   const expectedOrders = selected ? selected.forecastOrders : 0;
 
   return (
@@ -290,28 +339,67 @@ export function PredictionModule({
       {/* Scope & Control Bar */}
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
               <Store className="w-4 h-4 text-[#5E5C56] shrink-0" />
-              <label className="text-xs font-medium text-[#5E5C56]" htmlFor="prediction-store-select">
-                Store
-              </label>
-              <SearchableSelect
+              <SearchableMultiSelect
                 id="prediction-store-select"
-                ariaLabel="Select store"
-                value={localStore}
-                onChange={setLocalStore}
+                ariaLabel="Select stores"
+                values={localStores}
+                onChange={setLocalStores}
                 options={storeOptions}
+                allLabel={`All Stores (${storesInRegion.length})`}
+                itemNoun="stores"
                 searchPlaceholder="Search store..."
                 variant="compact"
-                className="min-w-[200px] max-w-[260px]"
+                className="min-w-[180px] max-w-[250px]"
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-medium text-[#5E5C56]" htmlFor="prediction-product-select">
-                Product
-              </label>
+            <SearchableMultiSelect
+              ariaLabel="Categories"
+              values={categories}
+              onChange={(vals) => {
+                setCategories(vals);
+                setSubCategories([]);
+                setDivisions([]);
+              }}
+              options={categoryOptions}
+              allLabel="All Categories"
+              itemNoun="categories"
+              searchPlaceholder="Search category..."
+              variant="compact"
+              className="min-w-[150px] max-w-[220px]"
+            />
+
+            <SearchableMultiSelect
+              ariaLabel="Sub-Categories"
+              values={subCategories}
+              onChange={(vals) => {
+                setSubCategories(vals);
+                setDivisions([]);
+              }}
+              options={availableSubCategories.map((sc) => ({ value: sc, label: sc }))}
+              allLabel="All Sub-Categories"
+              itemNoun="sub-categories"
+              searchPlaceholder="Search sub-category..."
+              variant="compact"
+              className="min-w-[150px] max-w-[220px]"
+            />
+
+            <SearchableMultiSelect
+              ariaLabel="Divisions"
+              values={divisions}
+              onChange={setDivisions}
+              options={availableDivisions.map((d) => ({ value: d, label: d }))}
+              allLabel="All Divisions"
+              itemNoun="divisions"
+              searchPlaceholder="Search division..."
+              variant="compact"
+              className="min-w-[135px] max-w-[200px]"
+            />
+
+            <div className="flex items-center gap-1.5">
               <SearchableSelect
                 id="prediction-product-select"
                 ariaLabel="Select product"
@@ -320,12 +408,12 @@ export function PredictionModule({
                 options={productOptions}
                 searchPlaceholder="Search product..."
                 variant="compact"
-                className="min-w-[215px] max-w-[300px]"
+                className="min-w-[200px] max-w-[280px]"
               />
             </div>
           </div>
 
-          <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5 self-start lg:self-auto">
+          <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5 self-start lg:self-auto shrink-0">
             <button
               type="button"
               onClick={() => setMetric('revenue')}
@@ -396,85 +484,140 @@ export function PredictionModule({
         </div>
       </div>
 
-      {/* Selected Product Forecast KPI Strip */}
+      {/* Selected Product Forecast KPI Strip — Sales Direction removed; 2-side Current vs Expected splits */}
       {selected && (() => {
         const sTrend = trendTier(selected.trend);
         const sRel = classifyReliability(selected.confidencePct);
         const sTrendCls = PERF_CLASSES[sTrend];
         const sRelCls = PERF_CLASSES[sRel];
+        const curMinRev = selected.observedMinDailyRevenue ?? 0;
+        const curAvgRev = selected.observedAvgDailyRevenue ?? selected.dailyBaselineRevenue;
+        const curMaxRev = selected.observedMaxDailyRevenue ?? selected.dailyBaselineRevenue;
+        const curMinQty = selected.observedMinDailyQuantity ?? 0;
+        const curAvgQty = selected.observedAvgDailyQuantity ?? selected.dailyBaselineQuantity;
+        const curMaxQty = selected.observedMaxDailyQuantity ?? selected.dailyBaselineQuantity;
         return (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className={`rounded-xl p-4 card-interactive ${sTrendCls.card}`}>
-              <div className="text-xs font-medium text-[#5E5C56]">
-                Expected Sales (Next {activeDays} Days)
-              </div>
-              <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${sTrendCls.text}`}>
-                {formatCurrency(expectedRevenue, currencySymbol)}
-              </div>
-              <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-                Range: {formatCurrency(expectedLow, currencySymbol)} –{' '}
-                {formatCurrency(expectedHigh, currencySymbol)}
-              </div>
-              <div className="text-xs text-[#5E5C56] mt-0.5">
-                About {formatQuantity(expectedQty, selected.unit)} ·{' '}
-                {formatNumber(expectedOrders)} bills
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 card-interactive">
-              <div className="text-xs font-medium text-[#5E5C56]">
-                Expected Quantity (Next {activeDays} Days)
-              </div>
-              <div className="text-2xl font-mono tabular-nums font-bold text-[#1C1C1A] mt-1">
-                {formatQuantity(expectedQty, selected.unit)}
-              </div>
-              <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-                Daily avg: {formatQuantity(selected.dailyBaselineQuantity, selected.unit)} / day
-              </div>
-              <div className="text-xs text-[#5E5C56] mt-0.5">
-                About {formatCurrency(selected.dailyBaselineRevenue, currencySymbol)} / day
-              </div>
-            </div>
-
-            <div className={`rounded-xl p-4 card-interactive ${sTrendCls.card}`}>
-              <div className="text-xs font-medium text-[#5E5C56]">Sales Direction</div>
-              <div
-                className={`text-2xl font-bold mt-1 flex items-center gap-1.5 ${sTrendCls.text}`}
-              >
-                {selected.trend === 'Growing' ? (
-                  <ArrowUpRight className="w-5 h-5" />
-                ) : selected.trend === 'Softening' ? (
-                  <ArrowDownRight className="w-5 h-5" />
-                ) : (
-                  <ArrowRight className="w-5 h-5" />
-                )}
-                <span>{friendlyTrend(selected.trend)}</span>
-              </div>
-              <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-                Recent change:{' '}
-                <span className={`font-semibold ${sTrendCls.text}`}>
-                  {selected.momentumPct >= 0 ? '+' : ''}
-                  {selected.momentumPct.toFixed(1)}%
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            {/* 2-Side Split Card: SALES (Current Min/Avg/Max | Expected Low/Expected/High) */}
+            <div className={`xl:col-span-5 rounded-xl overflow-hidden border card-interactive ${sTrendCls.card}`}>
+              <div className="px-4 py-2 border-b border-black/10 flex items-center justify-between gap-2 bg-white/40">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#1C1C1A]">
+                  Sales Comparison (Next {activeDays} Days)
+                </span>
+                <span className="text-[11px] font-mono text-[#5E5C56]">
+                  {formatNumber(expectedOrders)} est. bills
                 </span>
               </div>
-              <div className="text-xs text-[#5E5C56] mt-0.5">
-                6-month estimate: {formatCurrency(selected.forecast6mRevenue, currencySymbol)}
+              <div className="grid grid-cols-2 divide-x divide-black/10">
+                <div className="p-3.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+                    Current Daily Sales
+                  </div>
+                  <div className="space-y-1 text-xs font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Min:</span>
+                      <span className="font-semibold perf-text-bad">{formatCurrency(curMinRev, currencySymbol)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Avg:</span>
+                      <span className="font-bold text-[#1C1C1A]">{formatCurrency(curAvgRev, currencySymbol)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Max:</span>
+                      <span className="font-semibold perf-text-good">{formatCurrency(curMaxRev, currencySymbol)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 space-y-1.5">
+                  <div className={`text-[11px] font-semibold uppercase tracking-wider ${sTrendCls.text}`}>
+                    Expected ({activeDays}d)
+                  </div>
+                  <div className="space-y-1 text-xs font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Low:</span>
+                      <span className="font-semibold text-[#5E5C56]">{formatCurrency(expectedLow, currencySymbol)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Exp:</span>
+                      <span className={`font-bold text-sm ${sTrendCls.text}`}>{formatCurrency(expectedRevenue, currencySymbol)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">High:</span>
+                      <span className="font-semibold perf-text-good">{formatCurrency(expectedHigh, currencySymbol)}</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className={`rounded-xl p-4 card-interactive ${sRelCls.card}`}>
-              <div className="text-xs font-medium text-[#5E5C56]">How Reliable Is This?</div>
+            {/* 2-Side Split Card: QUANTITY (Current Min/Avg/Max | Expected Low/Expected/High) */}
+            <div className="xl:col-span-5 bg-white border border-[#DDD9CE] rounded-xl overflow-hidden card-interactive">
+              <div className="px-4 py-2 border-b border-[#EFECE5] flex items-center justify-between gap-2 bg-[#FAF9F5]">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#1C1C1A]">
+                  Quantity Comparison (Next {activeDays} Days)
+                </span>
+                <span className="text-[11px] font-mono text-[#5E5C56]">
+                  Unit: {selected.unit}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 divide-x divide-[#EFECE5]">
+                <div className="p-3.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+                    Current Daily Qty
+                  </div>
+                  <div className="space-y-1 text-xs font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Min:</span>
+                      <span className="font-semibold perf-text-bad">{formatQuantity(curMinQty, selected.unit)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Avg:</span>
+                      <span className="font-bold text-[#1C1C1A]">{formatQuantity(curAvgQty, selected.unit)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Max:</span>
+                      <span className="font-semibold perf-text-good">{formatQuantity(curMaxQty, selected.unit)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider perf-text-good">
+                    Expected ({activeDays}d)
+                  </div>
+                  <div className="space-y-1 text-xs font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Low:</span>
+                      <span className="font-semibold text-[#5E5C56]">{formatQuantity(expectedQtyLow, selected.unit)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">Exp:</span>
+                      <span className="font-bold text-sm perf-text-good">{formatQuantity(expectedQty, selected.unit)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5E5C56] font-sans">High:</span>
+                      <span className="font-semibold perf-text-good">{formatQuantity(expectedQtyHigh, selected.unit)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Reliability Card */}
+            <div className={`xl:col-span-2 rounded-xl p-4 card-interactive flex flex-col justify-center ${sRelCls.card}`}>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#5E5C56]">
+                Reliability
+              </div>
               <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${sRelCls.text}`}>
-                {selected.confidencePct}%{' '}
-                <span className="text-sm font-sans font-semibold">
-                  ({selected.confidenceLabel})
-                </span>
+                {selected.confidencePct}%
               </div>
-              <div className="text-xs text-[#5E5C56] mt-1">
-                Sold on {selected.activeSellingDays} of {selected.observedDays} days
+              <div className={`text-xs font-semibold ${sRelCls.text}`}>
+                {selected.confidenceLabel}
               </div>
-              <div className="text-xs text-[#5E5C56] mt-0.5">
-                Based on {formatNumber(selected.observedOrders)} past bills
+              <div className="text-[11px] text-[#5E5C56] mt-1.5">
+                {selected.activeSellingDays}/{selected.observedDays} days ·{' '}
+                {formatNumber(selected.observedOrders)} bills
               </div>
             </div>
           </div>
@@ -519,7 +662,7 @@ export function PredictionModule({
               <ExportXlsxButton
                 list="prediction-chart"
                 region={region}
-                store={localStore}
+                store={localStores}
                 startDate={startDate}
                 endDate={endDate}
                 label="Download Graph"
@@ -527,6 +670,10 @@ export function PredictionModule({
                   productId: selected.productId,
                   forecastDays: activeDays,
                   metric,
+                  category: categories,
+                  subCategory: subCategories,
+                  division: divisions,
+                  includeIgnored,
                 }}
               />
             </div>
@@ -738,11 +885,18 @@ export function PredictionModule({
             <ExportXlsxButton
               list="prediction-products"
               region={region}
-              store={localStore}
+              store={localStores}
               startDate={startDate}
               endDate={endDate}
               label="Download List (.xlsx)"
-              extraParams={{ forecastDays: activeDays, limit: 500 }}
+              extraParams={{
+                forecastDays: activeDays,
+                limit: 500,
+                category: categories,
+                subCategory: subCategories,
+                division: divisions,
+                includeIgnored,
+              }}
             />
           </div>
         </div>

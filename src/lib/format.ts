@@ -68,17 +68,28 @@ export function formatShortDate(isoDate: string): string {
 }
 
 export function buildScopeQuery(
-  region: string,
-  store: string,
-  extra: Record<string, string | number | boolean | undefined> = {},
+  region: string | string[],
+  store: string | string[],
+  extra: Record<string, string | string[] | number | boolean | undefined> = {},
 ): string {
   const params = new URLSearchParams();
-  if (region && region !== 'ALL') params.set('region', region);
-  if (store && store !== 'ALL') params.set('store', store);
-  for (const [k, v] of Object.entries(extra)) {
-    if (v !== undefined && v !== '' && v !== 'ALL') {
-      params.set(k, String(v));
+  const appendList = (key: string, value: string | string[] | number | boolean | undefined) => {
+    if (value === undefined || value === '' || value === 'ALL') return;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== '' && item !== 'ALL') {
+          params.append(key, String(item));
+        }
+      }
+      return;
     }
+    params.append(key, String(value));
+  };
+
+  appendList('region', region);
+  appendList('store', store);
+  for (const [k, v] of Object.entries(extra)) {
+    appendList(k, v);
   }
   const qs = params.toString();
   return qs ? `?${qs}` : '';

@@ -37,7 +37,8 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
-import { SearchableSelect } from './SearchableSelect.tsx';
+import { SearchableMultiSelect } from './SearchableMultiSelect.tsx';
+import { isDefaultIgnoredCategory, multiCacheKey, toMultiList } from '../lib/filters.ts';
 import {
   PERF_CLASSES,
   PERF_HEX,
@@ -53,21 +54,29 @@ export function TimingAnalysisModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
 }: {
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
 }) {
   const [data, setData] = useState<TimingAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const regionKey = multiCacheKey(toMultiList(region));
+  const storeKey = multiCacheKey(toMultiList(store));
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     apiJson<TimingAnalysisResponse>(
-      `/api/analytics/timing${buildScopeQuery(region, store, { startDate, endDate })}`,
+      `/api/analytics/timing${buildScopeQuery(region, store, {
+        startDate,
+        endDate,
+        includeIgnored: includeIgnored ? 'true' : undefined,
+      })}`,
     )
       .then((res) => {
         if (!cancelled) setData(res);
@@ -78,7 +87,7 @@ export function TimingAnalysisModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, startDate, endDate]);
+  }, [regionKey, storeKey, startDate, endDate, includeIgnored]);
 
   if (loading || !data) {
     return <div className="h-96 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />;
@@ -382,25 +391,33 @@ export function DataChecksModule({
   endDate,
   settings,
   currencySymbol,
+  includeIgnored = false,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
 }: {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   settings: AnalysisSettings;
   currencySymbol: string;
+  includeIgnored?: boolean;
   defaultCategory?: string;
   defaultSubCategory?: string;
 }) {
-  const [category, setCategory] = useState(defaultCategory);
-  const [subCategory, setSubCategory] = useState(defaultSubCategory);
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
 
   useEffect(() => {
-    setCategory(defaultCategory || 'ALL');
-    setSubCategory(defaultSubCategory || 'ALL');
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
   }, [defaultCategory, defaultSubCategory]);
   const [data, setData] = useState<DataChecksResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -409,24 +426,38 @@ export function DataChecksModule({
   const [loadingSection, setLoadingSection] = useState(false);
   const [sectionSearch, setSectionSearch] = useState('');
 
+  const regionKey = multiCacheKey(toMultiList(region));
+  const storeKey = multiCacheKey(toMultiList(store));
+  const catKey = multiCacheKey(categories);
+  const subKey = multiCacheKey(subCategories);
+
   const categoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Categories' },
-      ...overview.categories.map((c) => ({ value: c, label: c })),
-    ],
+    () =>
+      overview.categories.map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
     [overview.categories],
   );
 
   const availableSubCategories = useMemo(() => {
-    if (category === 'ALL') return overview.subCategories;
-    return overview.categorySubCategories?.[category] || overview.subCategories;
-  }, [category, overview.categorySubCategories, overview.subCategories]);
+    if (categories.length === 0) return overview.subCategories;
+    const set = new Set<string>();
+    for (const c of categories) {
+      for (const sc of overview.categorySubCategories?.[c] || []) {
+        set.add(sc);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.subCategories;
+  }, [categories, overview.categorySubCategories, overview.subCategories]);
 
   const subCategoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Sub-Categories' },
-      ...availableSubCategories.map((sc) => ({ value: sc, label: sc })),
-    ],
+    () => availableSubCategories.map((sc) => ({ value: sc, label: sc })),
     [availableSubCategories],
   );
 
@@ -436,8 +467,9 @@ export function DataChecksModule({
     const qs = buildScopeQuery(region, store, {
       startDate,
       endDate,
-      category,
-      subCategory,
+      category: categories,
+      subCategory: subCategories,
+      includeIgnored: includeIgnored ? 'true' : undefined,
       discountThresholdPct: settings.discountOutlierThresholdPct,
       flagScientificBarcodes: settings.flagScientificBarcodes,
     });
@@ -452,12 +484,13 @@ export function DataChecksModule({
       cancelled = true;
     };
   }, [
-    region,
-    store,
+    regionKey,
+    storeKey,
     startDate,
     endDate,
-    category,
-    subCategory,
+    catKey,
+    subKey,
+    includeIgnored,
     settings.discountOutlierThresholdPct,
     settings.flagScientificBarcodes,
   ]);
@@ -473,8 +506,9 @@ export function DataChecksModule({
     const qs = buildScopeQuery(region, store, {
       startDate,
       endDate,
-      category,
-      subCategory,
+      category: categories,
+      subCategory: subCategories,
+      includeIgnored: includeIgnored ? 'true' : undefined,
       issueCode: selectedSection,
       discountThresholdPct: settings.discountOutlierThresholdPct,
       flagScientificBarcodes: settings.flagScientificBarcodes,
@@ -491,12 +525,13 @@ export function DataChecksModule({
     };
   }, [
     selectedSection,
-    region,
-    store,
+    regionKey,
+    storeKey,
     startDate,
     endDate,
-    category,
-    subCategory,
+    catKey,
+    subKey,
+    includeIgnored,
     settings.discountOutlierThresholdPct,
     settings.flagScientificBarcodes,
   ]);
@@ -534,8 +569,9 @@ export function DataChecksModule({
   const exportUrl = `/api/analytics/data-checks/export${buildScopeQuery(region, store, {
     startDate,
     endDate,
-    category,
-    subCategory,
+    category: categories,
+    subCategory: subCategories,
+    includeIgnored: includeIgnored ? 'true' : undefined,
     discountThresholdPct: settings.discountOutlierThresholdPct,
     flagScientificBarcodes: settings.flagScientificBarcodes,
   })}`;
@@ -554,39 +590,41 @@ export function DataChecksModule({
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <span className="text-xs text-[#5E5C56]">Category</span>
-            <SearchableSelect
+            <SearchableMultiSelect
               ariaLabel="Filter data checks by category"
-              value={category}
-              onChange={(val) => {
-                setCategory(val);
-                setSubCategory('ALL');
+              values={categories}
+              onChange={(vals) => {
+                setCategories(vals);
+                setSubCategories([]);
               }}
+              allLabel="All Categories"
               options={categoryOptions}
               searchPlaceholder="Search category..."
               variant="compact"
-              className="min-w-[170px] max-w-[240px]"
+              className="min-w-[180px] max-w-[260px]"
             />
           </div>
 
           <div className="flex items-center gap-2">
             <span className="text-xs text-[#5E5C56]">Sub-Category</span>
-            <SearchableSelect
+            <SearchableMultiSelect
               ariaLabel="Filter data checks by sub-category"
-              value={subCategory}
-              onChange={setSubCategory}
+              values={subCategories}
+              onChange={setSubCategories}
+              allLabel="All Sub-Categories"
               options={subCategoryOptions}
               searchPlaceholder="Search sub-category..."
               variant="compact"
-              className="min-w-[175px] max-w-[240px]"
+              className="min-w-[185px] max-w-[260px]"
             />
           </div>
 
-          {(category !== 'ALL' || subCategory !== 'ALL') && (
+          {(categories.length > 0 || subCategories.length > 0) && (
             <button
               type="button"
               onClick={() => {
-                setCategory('ALL');
-                setSubCategory('ALL');
+                setCategories([]);
+                setSubCategories([]);
               }}
               className="text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
             >
@@ -762,8 +800,9 @@ export function DataChecksModule({
                 endDate={endDate}
                 label="Download List (.xlsx)"
                 extraParams={{
-                  category,
-                  subCategory,
+                  category: categories,
+                  subCategory: subCategories,
+                  includeIgnored: includeIgnored ? 'true' : undefined,
                   discountThresholdPct: settings.discountOutlierThresholdPct,
                   flagScientificBarcodes: settings.flagScientificBarcodes,
                 }}
@@ -867,8 +906,9 @@ export function DataChecksModule({
                 endDate={endDate}
                 label="Download List (.xlsx)"
                 extraParams={{
-                  category,
-                  subCategory,
+                  category: categories,
+                  subCategory: subCategories,
+                  includeIgnored: includeIgnored ? 'true' : undefined,
                   discountThresholdPct: settings.discountOutlierThresholdPct,
                   flagScientificBarcodes: settings.flagScientificBarcodes,
                   issueCode: selectedSection,

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
-  BarChart3,
   Box,
   CalendarClock,
   CalendarRange,
@@ -915,18 +914,11 @@ const MODULE_GUIDE_GROUPS: Array<{
     heading: 'Understanding Your Products',
     items: [
       {
-        name: 'Product Info',
+        name: 'Product Info & Sales',
         icon: Box,
         summary:
-          'A full catalog of every item you sold. Click any product to see its details, average selling price, how many bills included it, daily sales chart, and which stores sold it most.',
-        whenToUse: 'Use when you want to check everything about one specific product.',
-      },
-      {
-        name: 'Product Sales',
-        icon: BarChart3,
-        summary:
-          'Ranks your products from highest to lowest by total sales money, quantity sold, or number of bills. Also shows a day-by-day sales line chart and a region-by-region comparison.',
-        whenToUse: 'Use to quickly spot your overall bestsellers and see which days or regions earned the most.',
+          'One combined workspace with two tabs: Product Info (full catalog, average selling price, bills, daily chart, and top stores for any item) and Sales Rankings & Trends (products ranked by sales value, quantity, or bills plus daily trend and regional comparison).',
+        whenToUse: 'Use to check everything about one specific product or spot your overall bestsellers and top regions.',
       },
       {
         name: 'Product Contribution',
@@ -1115,6 +1107,18 @@ export function InfoModal({ open, onClose }: InfoModalProps) {
               <li>
                 <strong className="text-[#1C1C1A]">Excel Downloads:</strong> Most tables and charts
                 have an Export button so you can save the exact view you are looking at.
+              </li>
+              <li>
+                <strong className="text-[#1C1C1A]">Multi-Select Filters:</strong> In every Region,
+                Store, Category, Sub-Category, and Division dropdown, tick multiple checkboxes to
+                analyse any group together — leave empty to include all.
+              </li>
+              <li>
+                <strong className="text-[#1C1C1A]">Ignored-by-Default Categories:</strong>{' '}
+                Non-chargeable items, Gift hamper, and Bags &amp; luggage&apos;s are excluded from
+                overall totals by default so they do not skew sales — click the banner chip in the
+                date bar or pick them directly inside any Category dropdown whenever you want to
+                inspect them.
               </li>
               <li>
                 <strong className="text-[#1C1C1A]">Share View:</strong> Share a view-only link so

@@ -22,8 +22,10 @@ import {
   formatQuantity,
   formatShortDate,
 } from '../lib/format.ts';
+import { isDefaultIgnoredCategory } from '../lib/filters.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { SearchableMultiSelect } from './SearchableMultiSelect.tsx';
 import {
   PERF_CLASSES,
   PERF_HEX,
@@ -35,11 +37,12 @@ import {
 
 interface ProductSalesModuleProps {
   overview: WorkspaceOverview;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate: string;
   endDate: string;
   currencySymbol: string;
+  includeIgnored?: boolean;
   defaultCategory?: string;
   defaultSubCategory?: string;
   onSelectProduct: (productId: string) => void;
@@ -52,29 +55,65 @@ export function ProductSalesModule({
   startDate,
   endDate,
   currencySymbol,
+  includeIgnored = false,
   defaultCategory = 'ALL',
   defaultSubCategory = 'ALL',
   onSelectProduct,
 }: ProductSalesModuleProps) {
   const [sortBy, setSortBy] = useState<'revenue' | 'quantity' | 'orders'>('revenue');
-  const [category, setCategory] = useState(defaultCategory);
-  const [subCategory, setSubCategory] = useState(defaultSubCategory);
+  const [categories, setCategories] = useState<string[]>(() =>
+    defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : [],
+  );
+  const [subCategories, setSubCategories] = useState<string[]>(() =>
+    defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+  );
+  const [divisions, setDivisions] = useState<string[]>([]);
   const [limit, setLimit] = useState<number>(100);
   const [data, setData] = useState<ProductSalesResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setCategory(defaultCategory || 'ALL');
-    setSubCategory(defaultSubCategory || 'ALL');
+    setCategories(defaultCategory && defaultCategory !== 'ALL' ? [defaultCategory] : []);
+    setSubCategories(
+      defaultSubCategory && defaultSubCategory !== 'ALL' ? [defaultSubCategory] : [],
+    );
   }, [defaultCategory, defaultSubCategory]);
 
   const categoryOptions = useMemo(
-    () => [
-      { value: 'ALL', label: 'All Categories' },
-      ...overview.categories.map((c) => ({ value: c, label: c })),
-    ],
+    () =>
+      overview.categories.map((c) => {
+        const ignored = isDefaultIgnoredCategory(c);
+        return {
+          value: c,
+          label: c,
+          badge: ignored ? 'Ignored by default' : undefined,
+          muted: ignored,
+        };
+      }),
     [overview.categories],
   );
+
+  const availableSubCategories = useMemo(() => {
+    if (categories.length === 0) return overview.subCategories;
+    const set = new Set<string>();
+    for (const c of categories) {
+      for (const sc of overview.categorySubCategories?.[c] || []) {
+        set.add(sc);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.subCategories;
+  }, [categories, overview.categorySubCategories, overview.subCategories]);
+
+  const availableDivisions = useMemo(() => {
+    if (subCategories.length === 0) return overview.divisions || [];
+    const set = new Set<string>();
+    for (const sc of subCategories) {
+      for (const div of overview.subCategoryDivisions?.[sc] || []) {
+        set.add(div);
+      }
+    }
+    return set.size > 0 ? Array.from(set).sort() : overview.divisions || [];
+  }, [subCategories, overview.subCategoryDivisions, overview.divisions]);
 
   const limitOptions = useMemo(
     () => [
@@ -86,6 +125,12 @@ export function ProductSalesModule({
     [],
   );
 
+  const regionKey = Array.isArray(region) ? region.join('\x1e') : region;
+  const storeKey = Array.isArray(store) ? store.join('\x1e') : store;
+  const catKey = categories.join('\x1e');
+  const subKey = subCategories.join('\x1e');
+  const divKey = divisions.join('\x1e');
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -93,8 +138,10 @@ export function ProductSalesModule({
       startDate,
       endDate,
       sortBy,
-      category,
-      subCategory,
+      category: categories,
+      subCategory: subCategories,
+      division: divisions,
+      includeIgnored,
       limit,
     });
     apiJson<ProductSalesResponse>(`/api/analytics/sales${qs}`)
@@ -107,7 +154,8 @@ export function ProductSalesModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, startDate, endDate, sortBy, category, subCategory, limit]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regionKey, storeKey, startDate, endDate, sortBy, catKey, subKey, divKey, includeIgnored, limit]);
 
   if (loading || !data) {
     return (
@@ -124,7 +172,7 @@ export function ProductSalesModule({
   return (
     <div className="space-y-6">
       {/* Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-[#DDD9CE] rounded-xl px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#DDD9CE] rounded-xl px-5 py-3.5">
         <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
           {(
             [
@@ -148,22 +196,46 @@ export function ProductSalesModule({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <label htmlFor="sales-cat" className="text-xs text-[#5E5C56]">
-            Category
-          </label>
-          <SearchableSelect
-            id="sales-cat"
-            ariaLabel="Category"
-            value={category}
-            onChange={(nextCat) => {
-              setCategory(nextCat);
-              setSubCategory('ALL');
+        <div className="flex flex-wrap items-center gap-2.5">
+          <SearchableMultiSelect
+            ariaLabel="Categories"
+            values={categories}
+            onChange={(vals) => {
+              setCategories(vals);
+              setSubCategories([]);
+              setDivisions([]);
             }}
             options={categoryOptions}
+            allLabel="All Categories"
+            itemNoun="categories"
             searchPlaceholder="Search category..."
             variant="compact"
-            className="min-w-[165px] max-w-[240px]"
+            className="min-w-[155px] max-w-[230px]"
+          />
+          <SearchableMultiSelect
+            ariaLabel="Sub-Categories"
+            values={subCategories}
+            onChange={(vals) => {
+              setSubCategories(vals);
+              setDivisions([]);
+            }}
+            options={availableSubCategories.map((sc) => ({ value: sc, label: sc }))}
+            allLabel="All Sub-Categories"
+            itemNoun="sub-categories"
+            searchPlaceholder="Search sub-category..."
+            variant="compact"
+            className="min-w-[155px] max-w-[230px]"
+          />
+          <SearchableMultiSelect
+            ariaLabel="Divisions"
+            values={divisions}
+            onChange={setDivisions}
+            options={availableDivisions.map((d) => ({ value: d, label: d }))}
+            allLabel="All Divisions"
+            itemNoun="divisions"
+            searchPlaceholder="Search division..."
+            variant="compact"
+            className="min-w-[140px] max-w-[210px]"
           />
           <SearchableSelect
             ariaLabel="List size"
@@ -196,7 +268,12 @@ export function ProductSalesModule({
               startDate={startDate}
               endDate={endDate}
               label="Download Graph"
-              extraParams={{ category }}
+              extraParams={{
+                category: categories,
+                subCategory: subCategories,
+                division: divisions,
+                includeIgnored,
+              }}
             />
           </div>
           <div className="h-64">
@@ -273,7 +350,12 @@ export function ProductSalesModule({
               startDate={startDate}
               endDate={endDate}
               label="Download Graph"
-              extraParams={{ category }}
+              extraParams={{
+                category: categories,
+                subCategory: subCategories,
+                division: divisions,
+                includeIgnored,
+              }}
             />
           </div>
           <div className="h-64">
@@ -330,7 +412,7 @@ export function ProductSalesModule({
               Top Selling Products
             </h3>
             <p className="text-xs text-[#5E5C56]">
-              Showing top {data.items.length} of {formatNumber(data.totalMatched)} products · click any row to see store details
+              Showing top {data.items.length} of {formatNumber(data.totalMatched)} products · click any row to inspect full details
             </p>
           </div>
           <ExportXlsxButton
@@ -340,7 +422,14 @@ export function ProductSalesModule({
             startDate={startDate}
             endDate={endDate}
             label={`Download Top ${data.items.length} List`}
-            extraParams={{ sortBy, category, limit }}
+            extraParams={{
+              sortBy,
+              category: categories,
+              subCategory: subCategories,
+              division: divisions,
+              includeIgnored,
+              limit,
+            }}
           />
         </div>
         <div className="overflow-x-auto">
@@ -377,11 +466,13 @@ export function ProductSalesModule({
                         <span className="font-semibold text-[#1C1C1A]">{p.name}</span>
                       </div>
                       <div className="text-xs font-mono text-[#5E5C56] pl-3.5">
-                        {p.productId} · {p.brand} · <span className={`font-sans font-semibold ${tc.text}`}>{getTierTag(tier)}</span>
+                        {p.productId} · {p.brand} ·{' '}
+                        <span className={`font-sans font-semibold ${tc.text}`}>{getTierTag(tier)}</span>
                       </div>
                     </td>
                     <td className="py-2.5 px-4 text-xs text-[#5E5C56]">
                       {p.category} / {p.subCategory}
+                      {p.division ? ` / ${p.division}` : ''}
                     </td>
                     <td className={`py-2.5 px-4 text-right font-mono tabular-nums font-bold ${tc.text}`}>
                       {formatCurrency(p.totalRevenue, currencySymbol)}

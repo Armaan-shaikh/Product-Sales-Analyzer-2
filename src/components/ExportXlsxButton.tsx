@@ -5,13 +5,13 @@ import { buildScopeQuery } from '../lib/format.ts';
 
 interface ExportXlsxButtonProps {
   list: ExportListId;
-  region: string;
-  store: string;
+  region: string | string[];
+  store: string | string[];
   startDate?: string;
   endDate?: string;
   label?: string;
   size?: 'sm' | 'md';
-  extraParams?: Record<string, string | number | boolean | undefined>;
+  extraParams?: Record<string, string | string[] | number | boolean | undefined>;
 }
 
 export function ExportXlsxButton({
