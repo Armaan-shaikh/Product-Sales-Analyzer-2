@@ -78,6 +78,7 @@ const MODULE_LAUNCHERS: Array<{
   title: string;
   description: string;
   icon: typeof Box;
+  accent: 'good' | 'avg' | 'bad';
   fullWidth?: boolean;
 }> = [
   {
@@ -85,72 +86,84 @@ const MODULE_LAUNCHERS: Array<{
     title: 'Product Info',
     description: 'Browse items by category or brand and check sales, best store, and slowest store.',
     icon: Box,
+    accent: 'good',
   },
   {
     id: 'product-sales',
     title: 'Product Sales',
     description: 'Rank items by sales value, quantity sold, or no. of bills with daily trends.',
     icon: BarChart3,
+    accent: 'good',
   },
   {
     id: 'product-contribution',
     title: 'Product Contribution',
     description: 'See how much each item and category adds to total sales, quantity, and bills.',
     icon: PieChart,
+    accent: 'good',
   },
   {
     id: 'product-concentration',
     title: 'Product Concentration',
     description: 'Click the 50%, 80%, and 90% sales groups to see which top items drive most sales.',
     icon: Target,
+    accent: 'avg',
   },
   {
     id: 'product-comparison',
     title: 'Product Assessment Comparison',
     description: 'Compare items side-by-side or check how one item sells across every store in a region.',
     icon: Scale,
+    accent: 'avg',
   },
   {
     id: 'top-of-store',
     title: 'Top of Each Store',
     description: 'Pick any store, region, or category to see its top bestsellers and slowest items.',
     icon: Store,
+    accent: 'good',
   },
   {
     id: 'timing-analysis',
     title: 'Timing Analysis',
     description: 'Find out which dates, days of the week, and hours bring in the most sales.',
     icon: CalendarClock,
+    accent: 'avg',
   },
   {
     id: 'data-checks',
     title: 'Product Data Checks',
     description: 'Click any check box to view missing codes, bad barcodes, price errors, or conflicting item info.',
     icon: ShieldCheck,
+    accent: 'bad',
   },
   {
     id: 'prediction',
     title: 'Sales Prediction',
     description: 'Forecast item sales for any number of upcoming days (7d to 90d or custom) with plain English notes.',
     icon: TrendingUp,
+    accent: 'good',
   },
   {
     id: 'recommendation',
     title: 'Stock Recommendation',
     description: 'Pick a store to see what to buy more or drop, or pick an item to see where to send more stock.',
     icon: Compass,
+    accent: 'avg',
   },
   {
     id: 'cover-days',
     title: 'Cover Days Requirement',
     description: 'Find how much stock quantity each store needs for 30 days (or any custom number of days).',
     icon: CalendarRange,
+    accent: 'avg',
   },
   {
     id: 'stock-transfer',
     title: 'Stock Management',
     description: 'Upload a stock sheet, flag low-stock stores in red, and plan nearby store-to-store transfers.',
     icon: ArrowLeftRight,
+    accent: 'bad',
     fullWidth: true,
   },
 ];
@@ -226,10 +239,10 @@ export function ImportModule({
               fileInputRef.current?.click();
             }
           }}
-          className={`relative rounded-2xl border-2 border-dashed px-8 py-11 text-center transition-colors cursor-pointer ${
+          className={`relative rounded-2xl border-2 border-dashed px-8 py-11 text-center transition-all duration-150 cursor-pointer ${
             isDragging
-              ? 'border-[#1C1C1A] bg-[#EFECE5]'
-              : 'border-[#B9B4A7] bg-white hover:border-[#1C1C1A] hover:bg-[#FAF9F5]'
+              ? 'border-[#16A34A] perf-card-good scale-[1.005]'
+              : 'border-[#86EFAC] bg-white hover:border-[#16A34A] hover:shadow-[0_12px_32px_-16px_rgba(22,163,74,0.35)]'
           }`}
         >
           <input
@@ -245,8 +258,10 @@ export function ImportModule({
               }
             }}
           />
-          <CloudUpload className="w-11 h-11 mx-auto mb-3 text-[#1C1C1A]" strokeWidth={1.5} />
-          <h2 className="text-2xl font-semibold tracking-tight text-[#1C1C1A]">
+          <div className="w-16 h-16 mx-auto mb-3.5 rounded-2xl perf-card-good border flex items-center justify-center">
+            <CloudUpload className="w-8 h-8 perf-text-good" strokeWidth={1.75} />
+          </div>
+          <h2 className="text-2xl font-bold tracking-tight text-[#1C1C1A]">
             Drag &amp; Drop the Data
           </h2>
           <p className="text-sm text-[#5E5C56] mt-1.5">
@@ -260,7 +275,7 @@ export function ImportModule({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-[#1C1C1A] text-[#F6F5F0] hover:bg-[#33322E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#16A34A] text-white hover:bg-[#15803D] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-[0_6px_16px_-6px_rgba(22,163,74,0.5)]"
             >
               Browse CSV / Excel Files
             </button>
@@ -268,7 +283,7 @@ export function ImportModule({
               type="button"
               onClick={onLoadSample}
               disabled={isLoadingSample}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-[#F6F5F0] border border-[#C6C1B5] text-[#1C1C1A] hover:bg-[#EFECE5] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg perf-badge-avg hover:opacity-90 transition-opacity disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Database className="w-4 h-4" />
               {isLoadingSample ? 'Generating Sample Dataset...' : 'Load 4-Region Sample PIO Data'}
@@ -521,13 +536,19 @@ export function ImportModule({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE5] text-sm">
-                {loadedFiles.map((f) => (
-                  <tr key={f.fileId} className="hover:bg-[#FAF9F5]">
+                {loadedFiles.map((f) => {
+                  const rowTone = f.isDuplicate
+                    ? 'perf-row-avg'
+                    : f.schemaValidation.matchesBaseline
+                      ? 'perf-row-good'
+                      : 'perf-row-avg';
+                  return (
+                  <tr key={f.fileId} className={rowTone}>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
-                        <FileSpreadsheet className="w-4 h-4 text-[#5E5C56] shrink-0" />
+                        <FileSpreadsheet className={`w-4 h-4 shrink-0 ${f.isDuplicate ? 'perf-text-avg' : 'perf-text-good'}`} />
                         <div className="min-w-0">
-                          <div className="font-medium text-[#1C1C1A] truncate max-w-[240px]">
+                          <div className="font-semibold text-[#1C1C1A] truncate max-w-[240px]">
                             {f.fileName}
                           </div>
                           <div className="text-xs text-[#5E5C56] font-mono">
@@ -536,7 +557,7 @@ export function ImportModule({
                         </div>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-xs text-[#1C1C1A]">
+                    <td className="py-3 px-4 text-xs font-medium text-[#1C1C1A]">
                       {f.regions.join(', ')}
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
@@ -548,23 +569,23 @@ export function ImportModule({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
                       {formatNumber(f.productCount)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums font-bold perf-text-good">
                       {formatCurrency(f.totalRevenue, currencySymbol)}
                     </td>
                     <td className="py-3 px-4 text-xs">
                       <div className="space-y-1">
                         {f.isDuplicate ? (
-                          <div className="inline-flex items-center gap-1.5 text-[#B45309] font-medium">
+                          <div className="inline-flex items-center gap-1.5 perf-text-avg font-semibold">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                             <span>Duplicate flagged: {f.duplicateReason}</span>
                           </div>
                         ) : (
-                          <div className="inline-flex items-center gap-1.5 text-[#0F766E]">
+                          <div className="inline-flex items-center gap-1.5 perf-text-good font-semibold">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>Unique upload</span>
+                            <span>Valid unique upload</span>
                           </div>
                         )}
-                        <div className="text-[#5E5C56]">
+                        <div className={f.schemaValidation.matchesBaseline ? 'perf-text-good opacity-90' : 'perf-text-avg font-medium'}>
                           {f.schemaValidation.matchesBaseline
                             ? 'Columns match regional baseline'
                             : `Schema diff: ${f.schemaValidation.baselineMismatchDetails[0] || 'columns differ'}`}
@@ -583,7 +604,8 @@ export function ImportModule({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -604,21 +626,39 @@ export function ImportModule({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {MODULE_LAUNCHERS.map((mod) => {
             const Icon = mod.icon;
+            const iconTileCls =
+              mod.accent === 'good'
+                ? 'perf-card-good perf-text-good group-hover:bg-[#16A34A] group-hover:text-white group-hover:border-[#16A34A]'
+                : mod.accent === 'bad'
+                  ? 'perf-card-bad perf-text-bad group-hover:bg-[#DC2626] group-hover:text-white group-hover:border-[#DC2626]'
+                  : 'perf-card-avg perf-text-avg group-hover:bg-[#EAB308] group-hover:text-white group-hover:border-[#EAB308]';
+            const arrowCls =
+              mod.accent === 'good'
+                ? 'group-hover:border-[#16A34A] group-hover:bg-[#16A34A] group-hover:text-white'
+                : mod.accent === 'bad'
+                  ? 'group-hover:border-[#DC2626] group-hover:bg-[#DC2626] group-hover:text-white'
+                  : 'group-hover:border-[#EAB308] group-hover:bg-[#EAB308] group-hover:text-white';
+            const cardBorderHover =
+              mod.accent === 'good'
+                ? 'hover:border-[#16A34A]'
+                : mod.accent === 'bad'
+                  ? 'hover:border-[#DC2626]'
+                  : 'hover:border-[#EAB308]';
             return (
               <button
                 key={mod.id}
                 type="button"
                 onClick={() => onNavigate(mod.id)}
-                className={`group text-left bg-white border border-[#C6C1B5] hover:border-[#1C1C1A] hover:bg-[#FAF9F5] rounded-2xl px-5 py-4 transition-all duration-150 flex items-center justify-between gap-4 cursor-pointer ${
+                className={`group text-left bg-white border border-[#DDD9CE] ${cardBorderHover} rounded-2xl px-5 py-4 card-interactive flex items-center justify-between gap-4 cursor-pointer ${
                   mod.fullWidth ? 'md:col-span-2 xl:col-span-3' : ''
                 }`}
               >
                 <div className="flex items-start gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#F6F5F0] border border-[#DDD9CE] group-hover:bg-[#1C1C1A] group-hover:text-white group-hover:border-[#1C1C1A] flex items-center justify-center shrink-0 transition-colors mt-0.5">
-                    <Icon className="w-5 h-5" strokeWidth={1.7} />
+                  <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors mt-0.5 ${iconTileCls}`}>
+                    <Icon className="w-5 h-5" strokeWidth={1.8} />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[15px] font-semibold text-[#1C1C1A] leading-snug">
+                    <div className="text-[15px] font-bold text-[#1C1C1A] leading-snug">
                       {mod.title}
                     </div>
                     <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed line-clamp-2">
@@ -626,7 +666,7 @@ export function ImportModule({
                     </p>
                   </div>
                 </div>
-                <div className="w-8 h-8 rounded-full border border-[#C6C1B5] group-hover:border-[#1C1C1A] group-hover:bg-[#1C1C1A] group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <div className={`w-8 h-8 rounded-full border border-[#C6C1B5] flex items-center justify-center shrink-0 transition-colors ${arrowCls}`}>
                   <ArrowRight className="w-4 h-4" />
                 </div>
               </button>

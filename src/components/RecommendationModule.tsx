@@ -33,6 +33,7 @@ import {
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { PERF_CLASSES, PERF_HEX, classifyAction, classifyScore } from '../lib/performance.ts';
 
 interface RecommendationModuleProps {
   overview: WorkspaceOverview;
@@ -226,9 +227,9 @@ export function RecommendationModule({
           <button
             type="button"
             onClick={() => setMode('store')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors cursor-pointer ${
               mode === 'store'
-                ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                ? 'bg-[#15803D] text-white shadow-xs'
                 : 'text-[#5E5C56] hover:text-[#1C1C1A]'
             }`}
           >
@@ -238,9 +239,9 @@ export function RecommendationModule({
           <button
             type="button"
             onClick={() => setMode('product')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors cursor-pointer ${
               mode === 'product'
-                ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                ? 'bg-[#15803D] text-white shadow-xs'
                 : 'text-[#5E5C56] hover:text-[#1C1C1A]'
             }`}
           >
@@ -310,9 +311,9 @@ export function RecommendationModule({
               </div>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Buy More of These</div>
-              <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
+            <div className="perf-card-good rounded-xl p-4 card-interactive">
+              <div className="text-xs font-semibold perf-text-good">Buy More of These</div>
+              <div className="text-2xl font-mono tabular-nums font-bold perf-text-good mt-1">
                 {storeView.prioritizeBuyMore.length}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
@@ -320,9 +321,9 @@ export function RecommendationModule({
               </div>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Good Sellers to Add</div>
-              <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+            <div className="perf-card-avg rounded-xl p-4 card-interactive">
+              <div className="text-xs font-semibold perf-text-avg">Good Sellers to Add</div>
+              <div className="text-2xl font-mono tabular-nums font-bold perf-text-avg mt-1">
                 {storeView.introduceOpportunities.length}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
@@ -330,9 +331,9 @@ export function RecommendationModule({
               </div>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Cut or Stop Ordering</div>
-              <div className="text-2xl font-mono tabular-nums font-semibold text-[#B91C1C] mt-1">
+            <div className="perf-card-bad rounded-xl p-4 card-interactive">
+              <div className="text-xs font-semibold perf-text-bad">Cut or Stop Ordering</div>
+              <div className="text-2xl font-mono tabular-nums font-bold perf-text-bad mt-1">
                 {storeView.dropOrReduce.length}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
@@ -356,11 +357,11 @@ export function RecommendationModule({
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs text-[#5E5C56]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-[#0F766E]" />
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#16A34A]" />
                     Buy More
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-[#B91C1C]" />
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#DC2626]" />
                     Cut or Stop
                   </span>
                   <ExportXlsxButton
@@ -397,7 +398,7 @@ export function RecommendationModule({
                       axisLine={false}
                       width={38}
                     />
-                    <ReferenceLine y={50} stroke="#C6C1B5" strokeDasharray="4 4" />
+                    <ReferenceLine y={50} stroke="#EAB308" strokeWidth={1.5} strokeDasharray="4 4" />
                     <Tooltip
                       content={({ active, payload }) => {
                         if (!active || !payload || payload.length === 0) return null;
@@ -410,8 +411,8 @@ export function RecommendationModule({
                               <span
                                 className={
                                   row.kind === 'buy'
-                                    ? 'font-semibold text-[#0F766E]'
-                                    : 'font-semibold text-[#B91C1C]'
+                                    ? 'font-semibold perf-text-good'
+                                    : 'font-semibold perf-text-bad'
                                 }
                               >
                                 {row.action}
@@ -429,7 +430,7 @@ export function RecommendationModule({
                       {storeScoreChartData.map((entry, idx) => (
                         <Cell
                           key={`${entry.fullName}-${idx}`}
-                          fill={entry.kind === 'buy' ? '#0F766E' : '#B91C1C'}
+                          fill={entry.kind === 'buy' ? PERF_HEX.good.solid : PERF_HEX.bad.solid}
                         />
                       ))}
                     </Bar>
@@ -440,10 +441,10 @@ export function RecommendationModule({
           )}
 
           {/* Section 1: Prioritize Buying More */}
-          <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white border border-[#16A34A]/35 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#16A34A]/25 perf-card-good flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <ArrowUpCircle className="w-4 h-4 text-[#0F766E]" />
+                <ArrowUpCircle className="w-4 h-4 perf-text-good" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
                     Products to Buy More — {storeView.storeName}
@@ -478,8 +479,10 @@ export function RecommendationModule({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
-                  {storeView.prioritizeBuyMore.map((item) => (
-                    <tr key={item.productId} className="hover:bg-[#FAF9F5] align-top">
+                  {storeView.prioritizeBuyMore.map((item) => {
+                    const sTier = classifyScore(item.priorityScore);
+                    return (
+                    <tr key={item.productId} className="perf-row-good align-top">
                       <td className="py-3 px-4">
                         <div className="font-medium text-[#1C1C1A]">{item.productName}</div>
                         <div className="text-xs text-[#5E5C56]">
@@ -487,9 +490,9 @@ export function RecommendationModule({
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span className="text-xs font-semibold text-[#0F766E]">{item.action}</span>
+                        <span className="text-xs font-semibold perf-text-good">{item.action}</span>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
+                      <td className={`py-3 px-3 text-right font-mono tabular-nums font-bold ${PERF_CLASSES[sTier].text}`}>
                         {item.priorityScore}/100
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums">
@@ -501,7 +504,7 @@ export function RecommendationModule({
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
                         <span
                           className={
-                            item.momentumPct >= 0 ? 'text-[#0F766E]' : 'text-[#B45309]'
+                            item.momentumPct >= 0 ? 'perf-text-good font-semibold' : 'perf-text-avg font-semibold'
                           }
                         >
                           {item.momentumPct >= 0 ? '+' : ''}
@@ -512,7 +515,8 @@ export function RecommendationModule({
                         {item.reason}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -520,9 +524,9 @@ export function RecommendationModule({
 
           {/* Section 2: Regional Bestsellers Missing in This Store */}
           {storeView.introduceOpportunities.length > 0 && (
-            <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex items-center gap-2">
-                <PlusCircle className="w-4 h-4 text-[#0F766E]" />
+            <div className="bg-white border border-[#EAB308]/35 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#EAB308]/25 perf-card-avg flex items-center gap-2">
+                <PlusCircle className="w-4 h-4 perf-text-avg" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
                     Popular {storeView.region} Products Not in {storeView.storeName}
@@ -544,14 +548,14 @@ export function RecommendationModule({
                   </thead>
                   <tbody className="divide-y divide-[#EFECE5]">
                     {storeView.introduceOpportunities.map((item) => (
-                      <tr key={item.productId} className="hover:bg-[#FAF9F5] align-top">
+                      <tr key={item.productId} className="perf-row-avg align-top">
                         <td className="py-3 px-4">
                           <div className="font-medium text-[#1C1C1A]">{item.productName}</div>
                           <div className="text-xs text-[#5E5C56]">
                             {item.category} · {item.brand || 'Unbranded'}
                           </div>
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-xs font-semibold text-[#0F766E]">
+                        <td className="py-3 px-3 whitespace-nowrap text-xs font-semibold perf-text-avg">
                           {item.action}
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums font-medium">
@@ -569,10 +573,10 @@ export function RecommendationModule({
           )}
 
           {/* Section 3: Products to Drop or Reduce */}
-          <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white border border-[#DC2626]/35 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#DC2626]/25 perf-card-bad flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <ArrowDownCircle className="w-4 h-4 text-[#B91C1C]" />
+                <ArrowDownCircle className="w-4 h-4 perf-text-bad" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
                     Products to Cut or Stop — {storeView.storeName}
@@ -613,7 +617,7 @@ export function RecommendationModule({
                   </thead>
                   <tbody className="divide-y divide-[#EFECE5]">
                     {storeView.dropOrReduce.map((item) => (
-                      <tr key={item.productId} className="hover:bg-[#FAF9F5] align-top">
+                      <tr key={item.productId} className={item.action === 'Consider Dropping' ? 'perf-row-bad align-top' : 'perf-row-avg align-top'}>
                         <td className="py-3 px-4">
                           <div className="font-medium text-[#1C1C1A]">{item.productName}</div>
                           <div className="text-xs text-[#5E5C56]">
@@ -624,14 +628,14 @@ export function RecommendationModule({
                           <span
                             className={`text-xs font-semibold ${
                               item.action === 'Consider Dropping'
-                                ? 'text-[#B91C1C]'
-                                : 'text-[#B45309]'
+                                ? 'perf-text-bad'
+                                : 'perf-text-avg'
                             }`}
                           >
                             {item.action}
                           </span>
                         </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#B91C1C] font-medium">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums perf-text-bad font-bold">
                           {item.priorityScore}/100
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums">
@@ -682,9 +686,9 @@ export function RecommendationModule({
               </div>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Stores Selling This</div>
-              <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
+            <div className="perf-card-good rounded-xl p-4 card-interactive">
+              <div className="text-xs font-medium text-[#5E5C56]">Stores Selling This</div>
+              <div className="text-2xl font-mono tabular-nums font-bold perf-text-good mt-1">
                 {productView.activeStores} / {productView.totalStores}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
@@ -692,12 +696,12 @@ export function RecommendationModule({
               </div>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Store Stock Changes</div>
-              <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-                <span className="text-[#0F766E]">+{productView.storesMore.length}</span>{' '}
+            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 card-interactive">
+              <div className="text-xs font-medium text-[#5E5C56]">Store Stock Changes</div>
+              <div className="text-2xl font-mono tabular-nums font-bold text-[#1C1C1A] mt-1">
+                <span className="perf-text-good">+{productView.storesMore.length}</span>{' '}
                 <span className="text-[#5E5C56] text-base">/</span>{' '}
-                <span className="text-[#B91C1C]">-{productView.storesLess.length}</span>
+                <span className="perf-text-bad">-{productView.storesLess.length}</span>
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
                 stores to send more vs stores to trim
@@ -784,13 +788,7 @@ export function RecommendationModule({
                       {regionChartData.map((entry) => (
                         <Cell
                           key={entry.region}
-                          fill={
-                            entry.action === 'Allocate More'
-                              ? '#0F766E'
-                              : entry.action === 'Allocate Less'
-                                ? '#B91C1C'
-                                : '#5E5C56'
-                          }
+                          fill={PERF_HEX[classifyAction(entry.action)].solid}
                         />
                       ))}
                     </Bar>
@@ -812,26 +810,20 @@ export function RecommendationModule({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
-                  {productView.regions.map((r) => (
-                    <tr key={r.region} className="hover:bg-[#FAF9F5] align-top">
+                  {productView.regions.map((r) => {
+                    const rTier = classifyAction(r.action);
+                    return (
+                    <tr key={r.region} className={`${PERF_CLASSES[rTier].row} align-top`}>
                       <td className="py-3 px-4 font-semibold text-[#1C1C1A]">{r.region}</td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <div
-                          className={`text-xs font-semibold ${
-                            r.action === 'Allocate More'
-                              ? 'text-[#0F766E]'
-                              : r.action === 'Allocate Less'
-                                ? 'text-[#B91C1C]'
-                                : 'text-[#1C1C1A]'
-                          }`}
-                        >
+                        <div className={`text-xs font-semibold ${PERF_CLASSES[rTier].text}`}>
                           {r.action}
                         </div>
                         <div className="text-[11px] font-mono text-[#5E5C56]">
                           {r.suggestedChange}
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold">
+                      <td className={`py-3 px-3 text-right font-mono tabular-nums font-bold ${PERF_CLASSES[rTier].text}`}>
                         {r.demandIndex.toFixed(2)}×
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums">
@@ -844,7 +836,8 @@ export function RecommendationModule({
                         {r.reason}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -853,10 +846,10 @@ export function RecommendationModule({
           {/* Store-Level Allocation: MORE vs LESS */}
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             {/* Stores That Should Have MORE */}
-            <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-2">
+            <div className="bg-white border border-[#16A34A]/35 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#16A34A]/25 perf-card-good flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <ArrowUpCircle className="w-4 h-4 text-[#0F766E]" />
+                  <ArrowUpCircle className="w-4 h-4 perf-text-good" />
                   <div>
                     <h3 className="text-sm font-semibold text-[#1C1C1A]">
                       Stores That Should Get MORE
@@ -884,7 +877,7 @@ export function RecommendationModule({
               ) : (
                 <div className="divide-y divide-[#EFECE5]">
                   {productView.storesMore.map((s) => (
-                    <div key={s.storeKey} className="p-4 space-y-1.5 hover:bg-[#FAF9F5]">
+                    <div key={s.storeKey} className="p-4 space-y-1.5 perf-row-good">
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="text-sm font-semibold text-[#1C1C1A]">
@@ -895,7 +888,7 @@ export function RecommendationModule({
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-xs font-semibold text-[#0F766E]">
+                          <div className="text-xs font-semibold perf-text-good">
                             {s.action} ({s.suggestedChange})
                           </div>
                           <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
@@ -912,9 +905,9 @@ export function RecommendationModule({
             </div>
 
             {/* Stores That Should Have LESS */}
-            <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex items-center gap-2">
-                <ArrowDownCircle className="w-4 h-4 text-[#B91C1C]" />
+            <div className="bg-white border border-[#DC2626]/35 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#DC2626]/25 perf-card-bad flex items-center gap-2">
+                <ArrowDownCircle className="w-4 h-4 perf-text-bad" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
                     Stores That Should Get LESS
@@ -932,7 +925,7 @@ export function RecommendationModule({
               ) : (
                 <div className="divide-y divide-[#EFECE5]">
                   {productView.storesLess.map((s) => (
-                    <div key={s.storeKey} className="p-4 space-y-1.5 hover:bg-[#FAF9F5]">
+                    <div key={s.storeKey} className="p-4 space-y-1.5 perf-row-bad">
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="text-sm font-semibold text-[#1C1C1A]">
@@ -943,7 +936,7 @@ export function RecommendationModule({
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-xs font-semibold text-[#B91C1C]">
+                          <div className="text-xs font-semibold perf-text-bad">
                             {s.action} ({s.suggestedChange})
                           </div>
                           <div className="text-xs font-mono tabular-nums text-[#5E5C56]">

@@ -5,6 +5,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -37,6 +38,11 @@ import {
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import {
+  PERF_CLASSES,
+  PERF_HEX,
+  classifyShare,
+} from '../lib/performance.ts';
 
 /* ==========================================================================
    TIMING ANALYSIS (PATTERNS) MODULE
@@ -102,9 +108,9 @@ export function TimingAnalysisModule({
 
       {/* Peak Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Busiest Date</div>
-          <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+        <div className="perf-card-good border rounded-xl p-4 card-interactive">
+          <div className="text-xs font-bold uppercase tracking-wider perf-text-good">Busiest Date · Peak</div>
+          <div className="text-xl font-mono tabular-nums font-bold perf-text-good mt-1">
             {data.peakDate ? formatShortDate(data.peakDate.date) : '—'}
           </div>
           <div className="text-xs font-mono text-[#5E5C56] mt-0.5">
@@ -113,9 +119,9 @@ export function TimingAnalysisModule({
               : 'No date values'}
           </div>
         </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Busiest Day of Week</div>
-          <div className="text-xl font-semibold text-[#1C1C1A] mt-1">
+        <div className="perf-card-good border rounded-xl p-4 card-interactive">
+          <div className="text-xs font-bold uppercase tracking-wider perf-text-good">Busiest Day of Week · Peak</div>
+          <div className="text-xl font-bold perf-text-good mt-1">
             {data.peakWeekday ? data.peakWeekday.weekday : '—'}
           </div>
           <div className="text-xs font-mono text-[#5E5C56] mt-0.5">
@@ -124,9 +130,9 @@ export function TimingAnalysisModule({
               : 'No weekday values'}
           </div>
         </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Busiest Hour of Day</div>
-          <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+        <div className="perf-card-good border rounded-xl p-4 card-interactive">
+          <div className="text-xs font-bold uppercase tracking-wider perf-text-good">Busiest Hour of Day · Peak</div>
+          <div className="text-xl font-mono tabular-nums font-bold perf-text-good mt-1">
             {data.peakHour ? data.peakHour.label : '—'}
           </div>
           <div className="text-xs font-mono text-[#5E5C56] mt-0.5">
@@ -181,10 +187,10 @@ export function TimingAnalysisModule({
               <Area
                 type="monotone"
                 dataKey="revenue"
-                stroke="#1C1C1A"
-                fill="#1C1C1A"
-                fillOpacity={0.08}
-                strokeWidth={2}
+                stroke="#16A34A"
+                fill="#16A34A"
+                fillOpacity={0.16}
+                strokeWidth={2.5}
               />
             </AreaChart>
           </ResponsiveContainer>
@@ -230,7 +236,13 @@ export function TimingAnalysisModule({
                     fontSize: 12,
                   }}
                 />
-                <Bar dataKey="avgDailyRevenue" fill="#0F766E" radius={[4, 4, 0, 0]} barSize={28} />
+                <Bar dataKey="avgDailyRevenue" radius={[6, 6, 0, 0]} barSize={28}>
+                  {data.byWeekday.map((entry) => {
+                    const maxWd = Math.max(1, ...data.byWeekday.map((w) => w.avgDailyRevenue));
+                    const tier = classifyShare(entry.avgDailyRevenue, maxWd, 0.78, 0.55);
+                    return <Cell key={entry.weekday} fill={PERF_HEX[tier].solid} />;
+                  })}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -274,7 +286,15 @@ export function TimingAnalysisModule({
                     fontSize: 12,
                   }}
                 />
-                <Bar dataKey="revenue" fill="#1C1C1A" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="revenue" radius={[6, 6, 0, 0]}>
+                  {data.byHour
+                    .filter((h) => h.hour >= startHr && h.hour <= endHr)
+                    .map((entry, _, arr) => {
+                      const maxHr = Math.max(1, ...arr.map((x) => x.revenue));
+                      const tier = classifyShare(entry.revenue, maxHr, 0.65, 0.3);
+                      return <Cell key={entry.label} fill={PERF_HEX[tier].solid} />;
+                    })}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -288,7 +308,11 @@ export function TimingAnalysisModule({
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
               Weekday &amp; Hour Rush Grid
             </h3>
-            <span className="text-xs text-[#5E5C56]">Darker green shows busier hours</span>
+            <span className="text-xs text-[#5E5C56]">
+              <span className="perf-text-good font-semibold">Green = Peak</span> ·{' '}
+              <span className="perf-text-avg font-semibold">Yellow = Average</span> ·{' '}
+              <span className="perf-text-bad font-semibold">Red = Slow</span>
+            </span>
           </div>
           <ExportXlsxButton
             list="timing-heatmap"
@@ -314,24 +338,27 @@ export function TimingAnalysisModule({
           <tbody>
             {weekdays.map((wd, wIdx) => (
               <tr key={wd}>
-                <td className="font-medium text-[#1C1C1A] pr-2">{wd}</td>
+                <td className="font-semibold text-[#1C1C1A] pr-2">{wd}</td>
                 {hoursRange.map((hr) => {
                   const cell = data.heatmap.find(
                     (c) => c.weekdayIndex === wIdx && c.hour === hr,
                   );
                   const rev = cell?.revenue || 0;
-                  const intensity = rev > 0 ? Math.max(0.08, rev / maxHeat) : 0;
+                  const ratio = rev > 0 ? rev / maxHeat : 0;
+                  const bg =
+                    rev <= 0
+                      ? 'rgba(148, 163, 184, 0.14)'
+                      : ratio >= 0.65
+                        ? `rgba(22, 163, 74, ${0.42 + ratio * 0.52})`
+                        : ratio >= 0.3
+                          ? `rgba(234, 179, 8, ${0.38 + ratio * 0.5})`
+                          : `rgba(220, 38, 38, ${0.28 + ratio * 0.45})`;
                   return (
                     <td
                       key={hr}
                       title={`${wd} ${hr}:00 — ${formatCurrencyExact(rev, currencySymbol)} (${cell?.orders || 0} bills)`}
-                      className="h-8 rounded transition-colors"
-                      style={{
-                        backgroundColor:
-                          intensity === 0
-                            ? '#F6F5F0'
-                            : `rgba(15, 118, 110, ${Math.min(0.92, intensity)})`,
-                      }}
+                      className="h-8 rounded-md transition-colors"
+                      style={{ backgroundColor: bg }}
                     />
                   );
                 })}
@@ -581,34 +608,38 @@ export function DataChecksModule({
 
       {/* Audit Scorecard */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Rows Checked</div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+        <div className="perf-card-good border rounded-xl p-4 card-interactive">
+          <div className="text-xs font-bold uppercase tracking-wider perf-text-good">Rows Checked · Clean</div>
+          <div className="text-2xl font-mono tabular-nums font-bold perf-text-good mt-1">
             {formatNumber(data.totalRowsAudited)}
           </div>
-          <div className="text-xs text-[#0F766E] font-medium mt-0.5">
+          <div className="text-xs perf-text-good font-semibold mt-0.5">
             {formatPct(data.cleanRowRatePct, 2)} clean rows
           </div>
         </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Serious Mistakes</div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#B91C1C] mt-1">
+        <div className={`${data.criticalCount > 0 ? 'perf-card-bad' : 'perf-card-good'} border rounded-xl p-4 card-interactive`}>
+          <div className={`text-xs font-bold uppercase tracking-wider ${data.criticalCount > 0 ? 'perf-text-bad' : 'perf-text-good'}`}>
+            Serious Mistakes
+          </div>
+          <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${data.criticalCount > 0 ? 'perf-text-bad' : 'perf-text-good'}`}>
             {formatNumber(data.criticalCount)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">missing IDs, wrong price or qty</div>
         </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Warnings</div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#B45309] mt-1">
+        <div className={`${data.warningCount > 0 ? 'perf-card-avg' : 'perf-card-good'} border rounded-xl p-4 card-interactive`}>
+          <div className={`text-xs font-bold uppercase tracking-wider ${data.warningCount > 0 ? 'perf-text-avg' : 'perf-text-good'}`}>
+            Warnings
+          </div>
+          <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${data.warningCount > 0 ? 'perf-text-avg' : 'perf-text-good'}`}>
             {formatNumber(data.warningCount)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
             barcodes, units, discounts &gt;{data.discountThresholdPct}%
           </div>
         </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Notes &amp; Cancelled Rows</div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 card-interactive">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#5E5C56]">Notes &amp; Cancelled</div>
+          <div className="text-2xl font-mono tabular-nums font-bold text-[#1C1C1A] mt-1">
             {formatNumber(data.infoCount)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">click any check box below for its list</div>
@@ -619,37 +650,34 @@ export function DataChecksModule({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {data.categories.map((cat) => {
           const active = selectedSection === cat.issueCode;
-          const color =
+          const tier =
             cat.count === 0
-              ? 'text-[#0F766E]'
+              ? 'good'
               : cat.severity === 'critical'
-                ? 'text-[#B91C1C]'
-                : cat.severity === 'warning'
-                  ? 'text-[#B45309]'
-                  : 'text-[#1C1C1A]';
+                ? 'bad'
+                : 'avg';
+          const tc = PERF_CLASSES[tier];
           return (
             <button
               key={cat.issueCode}
               type="button"
               onClick={() => toggleSection(cat.issueCode)}
-              className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[#EFECE5] border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
-                  : 'bg-white border-[#DDD9CE] hover:border-[#1C1C1A]'
+              className={`text-left p-4 rounded-xl border card-interactive cursor-pointer ${tc.card} ${
+                active ? 'ring-2 ring-current' : ''
               }`}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="text-sm font-semibold text-[#1C1C1A]">{cat.label}</div>
-                <div className={`text-base font-mono tabular-nums font-semibold ${color}`}>
+                <div className="text-sm font-bold text-[#1C1C1A]">{cat.label}</div>
+                <div className={`text-base font-mono tabular-nums font-bold ${tc.text}`}>
                   {formatNumber(cat.count)}
                 </div>
               </div>
               <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed">{cat.description}</p>
-              <div className="mt-2.5 flex items-center justify-between text-[11px] font-mono text-[#5E5C56]">
-                <span className="capitalize">
+              <div className="mt-2.5 flex items-center justify-between text-[11px] font-mono">
+                <span className={`font-bold uppercase tracking-wider ${tc.text}`}>
                   {cat.count === 0 ? 'All Clear' : cat.severity === 'critical' ? 'Serious' : cat.severity === 'warning' ? 'Warning' : 'Note'}
                 </span>
-                <span className="inline-flex items-center gap-1 font-sans font-medium text-[#0F766E]">
+                <span className={`inline-flex items-center gap-1 font-sans font-semibold ${tc.text}`}>
                   {cat.affectedRevenue > 0 && (
                     <span className="text-[#5E5C56] font-mono mr-2">
                       {formatCurrency(cat.affectedRevenue, currencySymbol)}
@@ -664,38 +692,40 @@ export function DataChecksModule({
         })}
 
         {/* Conflicting Product Info Card */}
-        <button
-          type="button"
-          onClick={() => toggleSection('INCONSISTENT_METADATA')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            selectedSection === 'INCONSISTENT_METADATA'
-              ? 'bg-[#EFECE5] border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
-              : 'bg-white border-[#DDD9CE] hover:border-[#1C1C1A]'
-          }`}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="text-sm font-semibold text-[#1C1C1A]">
-              Conflicting Product Details
-            </div>
-            <div
-              className={`text-base font-mono tabular-nums font-semibold ${
-                data.inconsistentProducts.length === 0 ? 'text-[#0F766E]' : 'text-[#B45309]'
+        {(() => {
+          const incTier = data.inconsistentProducts.length === 0 ? 'good' : 'avg';
+          const tc = PERF_CLASSES[incTier];
+          return (
+            <button
+              type="button"
+              onClick={() => toggleSection('INCONSISTENT_METADATA')}
+              className={`text-left p-4 rounded-xl border card-interactive cursor-pointer ${tc.card} ${
+                selectedSection === 'INCONSISTENT_METADATA' ? 'ring-2 ring-current' : ''
               }`}
             >
-              {formatNumber(data.inconsistentProducts.length)}
-            </div>
-          </div>
-          <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed">
-            Same Product ID has different names, units, or barcodes across stores or files.
-          </p>
-          <div className="mt-2.5 flex items-center justify-between text-[11px] font-mono text-[#5E5C56]">
-            <span>{data.inconsistentProducts.length === 0 ? 'All Clear' : 'Warning'}</span>
-            <span className="inline-flex items-center gap-1 font-sans font-medium text-[#0F766E]">
-              View list
-              <ChevronRight className="w-3 h-3" />
-            </span>
-          </div>
-        </button>
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-sm font-bold text-[#1C1C1A]">
+                  Conflicting Product Details
+                </div>
+                <div className={`text-base font-mono tabular-nums font-bold ${tc.text}`}>
+                  {formatNumber(data.inconsistentProducts.length)}
+                </div>
+              </div>
+              <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed">
+                Same Product ID has different names, units, or barcodes across stores or files.
+              </p>
+              <div className="mt-2.5 flex items-center justify-between text-[11px] font-mono">
+                <span className={`font-bold uppercase tracking-wider ${tc.text}`}>
+                  {data.inconsistentProducts.length === 0 ? 'All Clear' : 'Warning'}
+                </span>
+                <span className={`inline-flex items-center gap-1 font-sans font-semibold ${tc.text}`}>
+                  View list
+                  <ChevronRight className="w-3 h-3" />
+                </span>
+              </div>
+            </button>
+          );
+        })()}
       </div>
 
       {/* Expandable Complete List for Selected Section */}
@@ -881,7 +911,13 @@ export function DataChecksModule({
                     filteredSamples.map((s, idx) => (
                       <tr
                         key={`${s.fileName}-${s.rowNumber}-${s.issueCode}-${idx}`}
-                        className="hover:bg-[#FAF9F5]"
+                        className={
+                          s.severity === 'critical'
+                            ? 'perf-row-bad'
+                            : s.severity === 'warning'
+                              ? 'perf-row-avg'
+                              : 'hover:bg-[#FAF9F5]'
+                        }
                       >
                         <td className="py-2.5 px-3 font-mono text-[#5E5C56]">
                           <div className="text-[#1C1C1A] truncate max-w-[160px]">{s.fileName}</div>
@@ -902,11 +938,11 @@ export function DataChecksModule({
                         </td>
                         <td className="py-2.5 px-3">
                           <div
-                            className={`font-medium ${
+                            className={`font-semibold ${
                               s.severity === 'critical'
-                                ? 'text-[#B91C1C]'
+                                ? 'perf-text-bad'
                                 : s.severity === 'warning'
-                                  ? 'text-[#B45309]'
+                                  ? 'perf-text-avg'
                                   : 'text-[#1C1C1A]'
                             }`}
                           >

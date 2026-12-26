@@ -27,8 +27,13 @@ import {
   formatQuantity,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
-
-const BAR_COLORS = ['#1C1C1A', '#0F766E', '#475569', '#B45309', '#64748B', '#78716C'];
+import {
+  PERF_CLASSES,
+  PERF_HEX,
+  classifyPercentile,
+  classifyShare,
+  getTierTag,
+} from '../lib/performance.ts';
 
 interface ContributionModuleProps {
   region: string;
@@ -130,8 +135,8 @@ export function ProductContributionModule({
               key={tab.id}
               type="button"
               onClick={() => setViewMode(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                viewMode === tab.id ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === tab.id ? 'bg-[#16A34A] text-white shadow-sm' : 'text-[#5E5C56]'
               }`}
             >
               {tab.label}
@@ -188,31 +193,35 @@ export function ProductContributionModule({
                     fontSize: 12,
                   }}
                 />
-                <Bar dataKey={shareField} radius={[0, 4, 4, 0]} barSize={24}>
-                  {data.byCategory.map((entry, index) => (
-                    <Cell key={entry.name} fill={BAR_COLORS[index % BAR_COLORS.length]} />
-                  ))}
+                <Bar dataKey={shareField} radius={[0, 6, 6, 0]} barSize={24}>
+                  {data.byCategory.map((entry, index) => {
+                    const tier = classifyPercentile(index, data.byCategory.length);
+                    return <Cell key={entry.name} fill={PERF_HEX[tier].solid} />;
+                  })}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
           <div className="mt-4 pt-3 border-t border-[#EFECE5] space-y-2">
-            {data.byCategory.map((cat) => {
+            {data.byCategory.map((cat, idx) => {
               const catShare =
                 viewMode === 'quantity'
                   ? cat.quantitySharePct
                   : viewMode === 'orders'
                     ? cat.ordersSharePct
                     : cat.revenueSharePct;
+              const tier = classifyPercentile(idx, data.byCategory.length);
+              const tc = PERF_CLASSES[tier];
               return (
-                <div key={cat.name} className="flex items-center justify-between text-xs">
-                  <span className="text-[#1C1C1A] font-medium">
+                <div key={cat.name} className={`flex items-center justify-between text-xs px-2 py-1 rounded-md ${tc.row}`}>
+                  <span className="text-[#1C1C1A] font-semibold flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${tc.dot}`} />
                     {cat.name}{' '}
                     <span className="text-[#5E5C56] font-normal">
                       ({cat.productCount} products)
                     </span>
                   </span>
-                  <span className="font-mono tabular-nums text-[#1C1C1A]">
+                  <span className={`font-mono tabular-nums font-bold ${tc.text}`}>
                     {viewMode === 'orders'
                       ? `${formatNumber(cat.orders)} bills`
                       : viewMode === 'quantity'
@@ -271,7 +280,12 @@ export function ProductContributionModule({
                     fontSize: 12,
                   }}
                 />
-                <Bar dataKey={shareField} fill="#0F766E" radius={[0, 4, 4, 0]} barSize={18} />
+                <Bar dataKey={shareField} radius={[0, 6, 6, 0]} barSize={18}>
+                  {data.bySubCategory.slice(0, 12).map((entry, index, arr) => {
+                    const tier = classifyPercentile(index, arr.length);
+                    return <Cell key={entry.name} fill={PERF_HEX[tier].solid} />;
+                  })}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -315,23 +329,29 @@ export function ProductContributionModule({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFECE5]">
-              {data.byProduct.slice(0, 100).map((p) => {
+              {data.byProduct.slice(0, 100).map((p, idx, arr) => {
                 const activeShare =
                   viewMode === 'quantity'
                     ? p.quantitySharePct
                     : viewMode === 'orders'
                       ? p.ordersSharePct
                       : p.revenueSharePct;
+                const tier = classifyPercentile(idx, arr.length);
+                const tc = PERF_CLASSES[tier];
                 return (
                   <tr
                     key={p.productId}
                     onClick={() => onSelectProduct(p.productId)}
-                    className="hover:bg-[#FAF9F5] cursor-pointer"
+                    className={`${tc.row} cursor-pointer`}
                   >
                     <td className="py-2.5 px-4">
-                      <div className="font-medium text-[#1C1C1A]">{p.name}</div>
-                      <div className="text-xs text-[#5E5C56]">
-                        {p.productId} · {formatQuantity(p.quantity, p.unit)}
+                      <div className="flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${tc.dot}`} />
+                        <span className="font-semibold text-[#1C1C1A]">{p.name}</span>
+                      </div>
+                      <div className="text-xs text-[#5E5C56] pl-3.5">
+                        {p.productId} · {formatQuantity(p.quantity, p.unit)} ·{' '}
+                        <span className={`font-semibold ${tc.text}`}>{getTierTag(tier)}</span>
                       </div>
                     </td>
                     <td className="py-2.5 px-4 text-xs text-[#5E5C56]">
@@ -340,15 +360,15 @@ export function ProductContributionModule({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       {formatCurrency(p.revenue, currencySymbol)}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
+                    <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${tc.text}`}>
                       {formatPct(p.revenueSharePct, 2)}
                     </td>
                     <td className="py-2.5 px-4">
-                      <div className="w-full h-2 bg-[#EFECE5] rounded-full overflow-hidden">
+                      <div className="w-full h-2 bg-black/10 rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-[#1C1C1A]"
+                          className={`h-full rounded-full ${tc.bar}`}
                           style={{
-                            width: `${Math.min(100, activeShare * 4)}%`,
+                            width: `${Math.min(100, Math.max(4, activeShare * 4))}%`,
                           }}
                         />
                       </div>
@@ -472,48 +492,44 @@ export function ProductConcentrationModule({
         <button
           type="button"
           onClick={() => toggleTier('50')}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
-            selectedTier === '50'
-              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
-              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          className={`text-left border rounded-xl p-4 card-interactive cursor-pointer perf-card-good ${
+            selectedTier === '50' ? 'ring-2 ring-[#16A34A]' : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs text-[#5E5C56]">Products for 50% of Sales</div>
-            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+            <div className="text-xs font-bold uppercase tracking-wider perf-text-good">Core Heroes · 50%</div>
+            <ChevronRight className="w-3.5 h-3.5 perf-text-good" />
           </div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+          <div className="text-2xl font-mono tabular-nums font-bold perf-text-good mt-1">
             {formatNumber(data.productsFor50Pct)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
             out of {formatNumber(data.totalProducts)} products (
             {formatPct(data.totalProducts > 0 ? (data.productsFor50Pct / data.totalProducts) * 100 : 0, 1)})
           </div>
-          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
-            Click to view full list
+          <div className="text-[11px] font-semibold perf-text-good mt-2">
+            Click to view top winners
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => toggleTier('80')}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
-            selectedTier === '80'
-              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
-              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          className={`text-left border rounded-xl p-4 card-interactive cursor-pointer perf-card-good ${
+            selectedTier === '80' ? 'ring-2 ring-[#16A34A]' : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs text-[#5E5C56]">Products for 80% of Sales</div>
-            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+            <div className="text-xs font-bold uppercase tracking-wider perf-text-good">Main Drivers · 80%</div>
+            <ChevronRight className="w-3.5 h-3.5 perf-text-good" />
           </div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+          <div className="text-2xl font-mono tabular-nums font-bold perf-text-good mt-1">
             {formatNumber(data.productsFor80Pct)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
             {formatPct(data.totalProducts > 0 ? (data.productsFor80Pct / data.totalProducts) * 100 : 0, 1)} of products bring 80% of sales
           </div>
-          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+          <div className="text-[11px] font-semibold perf-text-good mt-2">
             Click to view full list
           </div>
         </button>
@@ -521,23 +537,21 @@ export function ProductConcentrationModule({
         <button
           type="button"
           onClick={() => toggleTier('90')}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
-            selectedTier === '90'
-              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
-              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          className={`text-left border rounded-xl p-4 card-interactive cursor-pointer perf-card-avg ${
+            selectedTier === '90' ? 'ring-2 ring-[#EAB308]' : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs text-[#5E5C56]">Products for 90% of Sales</div>
-            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+            <div className="text-xs font-bold uppercase tracking-wider perf-text-avg">Average Mid · 90%</div>
+            <ChevronRight className="w-3.5 h-3.5 perf-text-avg" />
           </div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+          <div className="text-2xl font-mono tabular-nums font-bold perf-text-avg mt-1">
             {formatNumber(data.productsFor90Pct)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
             Covers 90% of total sales in this scope
           </div>
-          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+          <div className="text-[11px] font-semibold perf-text-avg mt-2">
             Click to view full list
           </div>
         </button>
@@ -545,24 +559,22 @@ export function ProductConcentrationModule({
         <button
           type="button"
           onClick={() => toggleTier('tail')}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
-            selectedTier === 'tail'
-              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
-              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          className={`text-left border rounded-xl p-4 card-interactive cursor-pointer perf-card-bad ${
+            selectedTier === 'tail' ? 'ring-2 ring-[#DC2626]' : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs text-[#5E5C56]">Remaining Products (Last 10%)</div>
-            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+            <div className="text-xs font-bold uppercase tracking-wider perf-text-bad">Slow Tail · Last 10%</div>
+            <ChevronRight className="w-3.5 h-3.5 perf-text-bad" />
           </div>
-          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+          <div className="text-2xl font-mono tabular-nums font-bold perf-text-bad mt-1">
             {formatNumber(tailCount)}
           </div>
-          <div className="text-xs text-[#0F766E] font-medium mt-0.5">
+          <div className="text-xs perf-text-bad font-medium mt-0.5">
             Spread: {data.hhiLabel}
           </div>
-          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
-            Click to view full list
+          <div className="text-[11px] font-semibold perf-text-bad mt-2">
+            Needs review — click for list
           </div>
         </button>
       </div>
@@ -689,32 +701,34 @@ export function ProductConcentrationModule({
           />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-          {data.topBuckets.map((b) => {
+          {data.topBuckets.map((b, idx) => {
             const parsedCount = Number(b.label.match(/\d+/)?.[0]) || b.count || 10;
+            const tier = idx <= 1 ? 'good' : idx <= 3 ? 'avg' : 'good';
+            const tc = PERF_CLASSES[tier];
             return (
               <button
                 key={b.label}
                 type="button"
                 onClick={() => onOpenTopOfStore?.(parsedCount)}
-                className="text-left p-3.5 rounded-lg bg-[#FAF9F5] border border-[#DDD9CE] hover:border-[#1C1C1A] hover:bg-[#EFECE5]/65 transition-colors cursor-pointer group"
+                className={`text-left p-3.5 rounded-xl border card-interactive cursor-pointer group ${tc.card}`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <div className="text-xs font-medium text-[#5E5C56]">{b.label}</div>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56] group-hover:text-[#1C1C1A] transition-colors" />
+                  <div className="text-xs font-bold text-[#1C1C1A]">{b.label}</div>
+                  <ChevronRight className={`w-3.5 h-3.5 ${tc.text}`} />
                 </div>
-                <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+                <div className={`text-xl font-mono tabular-nums font-bold mt-1 ${tc.text}`}>
                   {formatPct(b.revenueSharePct, 1)}
                 </div>
-                <div className="w-full h-1.5 bg-[#DDD9CE] rounded-full overflow-hidden my-2">
+                <div className="w-full h-1.5 bg-black/10 rounded-full overflow-hidden my-2">
                   <div
-                    className="h-full bg-[#1C1C1A]"
+                    className={`h-full rounded-full ${tc.bar}`}
                     style={{ width: `${Math.min(100, b.revenueSharePct)}%` }}
                   />
                 </div>
                 <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
                   {formatCurrency(b.revenue, currencySymbol)}
                 </div>
-                <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+                <div className={`text-[11px] font-semibold mt-2 ${tc.text}`}>
                   Open Top {parsedCount} →
                 </div>
               </button>
@@ -765,7 +779,7 @@ export function ProductConcentrationModule({
                   stroke="#DDD9CE"
                   width={46}
                 />
-                <ReferenceLine y={80} stroke="#B45309" strokeDasharray="4 4" />
+                <ReferenceLine y={80} stroke="#EAB308" strokeDasharray="4 4" strokeWidth={2} />
                 <Tooltip
                   formatter={(value: unknown, name: unknown) => [
                     formatPct(Number(value), 2),
@@ -782,17 +796,17 @@ export function ProductConcentrationModule({
                 <Area
                   type="monotone"
                   dataKey="cumulativeRevenuePct"
-                  stroke="#1C1C1A"
-                  fill="#1C1C1A"
-                  fillOpacity={0.1}
-                  strokeWidth={2}
+                  stroke="#16A34A"
+                  fill="#16A34A"
+                  fillOpacity={0.16}
+                  strokeWidth={2.5}
                 />
                 <Area
                   type="monotone"
                   dataKey="cumulativeQuantityPct"
-                  stroke="#0F766E"
+                  stroke="#EAB308"
                   fill="none"
-                  strokeWidth={1.75}
+                  strokeWidth={2}
                   strokeDasharray="4 3"
                 />
               </AreaChart>
@@ -825,25 +839,31 @@ export function ProductConcentrationModule({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE5]">
-                {data.categoryConcentration.map((cat) => (
-                  <tr key={cat.category} className="hover:bg-[#FAF9F5]">
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-[#1C1C1A]">{cat.category}</div>
-                      <div className="text-xs font-mono text-[#5E5C56]">
-                        {formatCurrencyExact(cat.revenue, currencySymbol)}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
-                      {formatNumber(cat.totalProducts)}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-medium">
-                      {formatPct(cat.top5SharePct, 1)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                      {formatPct(cat.top10SharePct, 1)}
-                    </td>
-                  </tr>
-                ))}
+                {data.categoryConcentration.map((cat) => {
+                  const riskTier = classifyShare(cat.top10SharePct, 100, 0.78, 0.55);
+                  // Lower concentration = healthier spread (green), very concentrated = red risk
+                  const spreadTier = riskTier === 'good' ? 'bad' : riskTier === 'bad' ? 'good' : 'avg';
+                  const tc = PERF_CLASSES[spreadTier];
+                  return (
+                    <tr key={cat.category} className={tc.row}>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#1C1C1A]">{cat.category}</div>
+                        <div className="text-xs font-mono text-[#5E5C56]">
+                          {formatCurrencyExact(cat.revenue, currencySymbol)}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
+                        {formatNumber(cat.totalProducts)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-medium">
+                        {formatPct(cat.top5SharePct, 1)}
+                      </td>
+                      <td className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${tc.text}`}>
+                        {formatPct(cat.top10SharePct, 1)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

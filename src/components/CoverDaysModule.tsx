@@ -33,6 +33,7 @@ import {
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { PERF_CLASSES, PERF_HEX, classifyTrend } from '../lib/performance.ts';
 
 interface CoverDaysModuleProps {
   overview: WorkspaceOverview;
@@ -198,9 +199,7 @@ export function CoverDaysModule({
   }, [selected, onHandNumeric]);
 
   const trendTextClass = (trend: ForecastTrendLabel) => {
-    if (trend === 'Growing') return 'text-[#0F766E]';
-    if (trend === 'Softening') return 'text-[#B91C1C]';
-    return 'text-[#1C1C1A]';
+    return PERF_CLASSES[classifyTrend(trend)].text;
   };
 
   if (loading && !data) {
@@ -285,7 +284,7 @@ export function CoverDaysModule({
           {/* Cover Days Controls: Presets + Custom Number Input */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[#5E5C56]">
-              <CalendarRange className="w-4 h-4 text-[#0F766E] shrink-0" />
+              <CalendarRange className="w-4 h-4 perf-text-good shrink-0" />
               <span>Days to Stock For:</span>
             </div>
 
@@ -295,9 +294,9 @@ export function CoverDaysModule({
                   key={preset}
                   type="button"
                   onClick={() => applyCoverDays(preset)}
-                  className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     coverDays === preset
-                      ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                      ? 'bg-[#15803D] text-white shadow-xs'
                       : 'text-[#5E5C56] hover:text-[#1C1C1A]'
                   }`}
                 >
@@ -329,11 +328,11 @@ export function CoverDaysModule({
       {/* Selected Product Spotlight KPIs */}
       {selected && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">
+          <div className="perf-card-good rounded-xl p-4 card-interactive">
+            <div className="text-xs font-semibold perf-text-good">
               Qty Needed ({data.coverDays} Days)
             </div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
+            <div className="text-2xl font-mono tabular-nums font-bold perf-text-good mt-1">
               {formatQuantity(selected.recommendedOrderQty, selected.unit)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
@@ -344,12 +343,12 @@ export function CoverDaysModule({
             </div>
           </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Trend-Adjusted Need</div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+          <div className={`${PERF_CLASSES[classifyTrend(selected.trend)].card} rounded-xl p-4 card-interactive`}>
+            <div className="text-xs font-medium text-[#5E5C56]">Trend-Adjusted Need</div>
+            <div className="text-2xl font-mono tabular-nums font-bold text-[#1C1C1A] mt-1">
               {formatQuantity(selected.performanceRequiredQty, selected.unit)}
             </div>
-            <div className={`text-xs mt-1 font-medium flex items-center gap-1 ${trendTextClass(selected.trend)}`}>
+            <div className={`text-xs mt-1 font-semibold flex items-center gap-1 ${trendTextClass(selected.trend)}`}>
               {selected.trend === 'Growing' ? (
                 <ArrowUpRight className="w-3.5 h-3.5" />
               ) : selected.trend === 'Softening' ? (
@@ -367,9 +366,9 @@ export function CoverDaysModule({
             </div>
           </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Extra Safety Stock</div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#B45309] mt-1">
+          <div className="perf-card-avg rounded-xl p-4 card-interactive">
+            <div className="text-xs font-semibold perf-text-avg">Extra Safety Stock</div>
+            <div className="text-2xl font-mono tabular-nums font-bold perf-text-avg mt-1">
               +{formatQuantity(selected.safetyBufferQty, selected.unit)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
@@ -380,9 +379,9 @@ export function CoverDaysModule({
             </div>
           </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Est. Stock Value ({data.coverDays}d)</div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 card-interactive">
+            <div className="text-xs font-medium text-[#5E5C56]">Est. Stock Value ({data.coverDays}d)</div>
+            <div className="text-2xl font-mono tabular-nums font-bold text-[#1C1C1A] mt-1">
               {formatCurrency(selected.estimatedStockValue, currencySymbol)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
@@ -412,15 +411,15 @@ export function CoverDaysModule({
               </div>
               <div className="flex flex-wrap items-center gap-4 text-xs text-[#5E5C56]">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#0F766E]" />
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#16A34A]" />
                   Chosen ({data.coverDays}d)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#3F3E3B]" />
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#64748B]" />
                   Other Day Targets
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#B45309]/55" />
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#EAB308]" />
                   Safety Stock
                 </span>
                 <ExportXlsxButton
@@ -511,7 +510,7 @@ export function CoverDaysModule({
                     {data.horizonLadder.map((entry) => (
                       <Cell
                         key={`perf-${entry.days}`}
-                        fill={entry.isSelected ? '#0F766E' : '#3F3E3B'}
+                        fill={entry.isSelected ? PERF_HEX.good.solid : '#64748B'}
                       />
                     ))}
                   </Bar>
@@ -525,8 +524,8 @@ export function CoverDaysModule({
                     {data.horizonLadder.map((entry) => (
                       <Cell
                         key={`buf-${entry.days}`}
-                        fill={entry.isSelected ? '#14B8A6' : '#B45309'}
-                        fillOpacity={entry.isSelected ? 0.65 : 0.45}
+                        fill={PERF_HEX.avg.solid}
+                        fillOpacity={entry.isSelected ? 0.9 : 0.65}
                       />
                     ))}
                   </Bar>
@@ -581,8 +580,8 @@ export function CoverDaysModule({
                   <div className="py-2.5 flex items-center justify-between gap-2">
                     <span className="font-semibold text-[#1C1C1A]">Qty to Order Now</span>
                     <span
-                      className={`font-mono tabular-nums text-sm font-semibold ${
-                        netOrderCalc.isAlreadyCovered ? 'text-[#0F766E]' : 'text-[#B91C1C]'
+                      className={`font-mono tabular-nums text-sm font-bold ${
+                        netOrderCalc.isAlreadyCovered ? 'perf-text-good' : 'perf-text-bad'
                       }`}
                     >
                       {netOrderCalc.isAlreadyCovered
@@ -684,6 +683,7 @@ export function CoverDaysModule({
             <tbody className="divide-y divide-[#EFECE5]">
               {filteredProducts.map((p) => {
                 const isSelected = selected?.productId === p.productId;
+                const pTier = classifyTrend(p.trend);
                 return (
                   <tr
                     key={`${p.storeKey}-${p.productId}`}
@@ -691,20 +691,21 @@ export function CoverDaysModule({
                       setSelectedProductId(p.productId);
                       setOnHandInput('');
                     }}
-                    className={`cursor-pointer transition-colors ${
-                      isSelected ? 'bg-[#F0EFE9]' : 'hover:bg-[#FAF9F5]'
+                    className={`cursor-pointer transition-colors ${PERF_CLASSES[pTier].row} ${
+                      isSelected ? 'ring-1 ring-inset ring-[#15803D]' : ''
                     }`}
                   >
                     <td className="py-2.5 px-4">
                       <div className="font-medium text-[#1C1C1A] flex items-center gap-2">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${PERF_CLASSES[pTier].dot}`} />
                         <span>{p.productName}</span>
                         {isSelected && (
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#0F766E]">
+                          <span className="text-[10px] font-mono uppercase tracking-wider font-semibold perf-text-good">
                             Selected
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-[#5E5C56]">
+                      <div className="text-xs text-[#5E5C56] pl-4">
                         {p.category} · {p.activeSellingDays}/{p.observedDays} selling days
                       </div>
                     </td>
@@ -714,8 +715,8 @@ export function CoverDaysModule({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
                       {formatQuantity(p.dailyAvgQty, p.unit)}/d
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-medium">
-                      <span className={trendTextClass(p.trend)}>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-semibold">
+                      <span className={PERF_CLASSES[pTier].text}>
                         {friendlyTrendLabel(p.trend)} ({p.momentumPct >= 0 ? '+' : ''}
                         {p.momentumPct.toFixed(1)}%)
                       </span>
@@ -723,10 +724,10 @@ export function CoverDaysModule({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
                       {formatQuantity(p.baseRequiredQty, p.unit)}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#B45309]">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-semibold perf-text-avg">
                       +{p.safetyBufferPct}%
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold perf-text-good">
                       {formatQuantity(p.recommendedOrderQty, p.unit)}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium text-[#1C1C1A]">

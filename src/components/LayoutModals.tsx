@@ -220,7 +220,7 @@ export function SettingsModal({
                     onClick={() => onChange({ ...settings, theme: t.id })}
                     className={`text-left rounded-xl p-2.5 border transition-all cursor-pointer ${
                       selected
-                        ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/20 bg-[#FAF9F5]'
+                        ? 'border-[#16A34A] ring-2 ring-[#16A34A]/25 bg-[#FAF9F5]'
                         : 'border-[#DDD9CE] bg-white hover:border-[#C6C1B5]'
                     }`}
                   >
@@ -1059,6 +1059,42 @@ export function InfoModal({ open, onClose }: InfoModalProps) {
         </div>
 
         <div className="p-6 overflow-y-auto space-y-6 text-sm text-[#5E5C56] leading-relaxed">
+          {/* Color Key */}
+          <div className="p-4 rounded-xl bg-[#FAF9F5] border border-[#DDD9CE] space-y-2.5">
+            <h3 className="text-sm font-semibold text-[#1C1C1A]">
+              Easy Colour Guide (Used Across Every Page)
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="perf-card-good rounded-lg p-3">
+                <div className="font-bold perf-text-good flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full perf-dot-good" />
+                  Green — Doing Good
+                </div>
+                <p className="text-[#5E5C56] mt-1">
+                  Top products, strong stores &amp; regions, growing demand, healthy stock, and clean checks.
+                </p>
+              </div>
+              <div className="perf-card-avg rounded-lg p-3">
+                <div className="font-bold perf-text-avg flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full perf-dot-avg" />
+                  Yellow — Average
+                </div>
+                <p className="text-[#5E5C56] mt-1">
+                  Mid-tier performers, steady trends, safety cushions, moderate risks, and minor warnings.
+                </p>
+              </div>
+              <div className="perf-card-bad rounded-lg p-3">
+                <div className="font-bold perf-text-bad flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full perf-dot-bad" />
+                  Red — Needs Attention
+                </div>
+                <p className="text-[#5E5C56] mt-1">
+                  Slow movers, declining sales, urgent stockouts, high discounts/voids, and serious errors.
+                </p>
+              </div>
+            </div>
+          </div>
+
           {/* Quick tips */}
           <div className="p-4 rounded-xl bg-[#F6F5F0] border border-[#DDD9CE] space-y-2">
             <h3 className="text-sm font-semibold text-[#1C1C1A]">Quick Everyday Tips</h3>

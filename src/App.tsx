@@ -701,7 +701,7 @@ export default function App() {
       {/* Main Content Area (Full Width) */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar: Floating Menu spacing + Logo + PIO ANALYSER | Settings / Share / Reset / Info */}
-        <header className="h-[74px] bg-[#FAF9F5] border-b border-[#C6C1B5] pl-[124px] sm:pl-[136px] pr-4 sm:pr-8 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-[74px] bg-[#FAF9F5] border-b border-[#C6C1B5] pl-[124px] sm:pl-[136px] pr-4 sm:pr-8 flex items-center justify-between gap-3 sticky top-0 z-30 shadow-[0_2px_12px_-6px_rgba(24,24,27,0.12)]">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -709,14 +709,32 @@ export default function App() {
                 setActiveModule(canEdit ? 'import' : 'product-info');
                 setMenuOpen(false);
               }}
-              className="hidden sm:flex items-center shrink-0 cursor-pointer"
+              className="hidden sm:flex items-center shrink-0 cursor-pointer transition-transform duration-150 hover:scale-[1.03]"
               aria-label={canEdit ? 'Return to Import Data' : 'Return to Product Info'}
             >
               <PioHexLogo compact />
             </button>
-            <h1 className="text-lg sm:text-2xl font-bold tracking-[0.08em] text-[#1C1C1A] whitespace-nowrap shrink-0">
-              PIO ANALYSER
-            </h1>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-2xl font-bold tracking-[0.07em] text-[#1C1C1A] whitespace-nowrap shrink-0 leading-none">
+                PIO ANALYSER
+              </h1>
+              <div className="hidden md:flex items-center gap-2 mt-1 text-[10px] font-semibold tracking-wider uppercase text-[#5E5C56]">
+                <span className="inline-flex items-center gap-1 perf-text-good">
+                  <span className="w-1.5 h-1.5 rounded-full perf-dot-good" />
+                  Good
+                </span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 perf-text-avg">
+                  <span className="w-1.5 h-1.5 rounded-full perf-dot-avg" />
+                  Average
+                </span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 perf-text-bad">
+                  <span className="w-1.5 h-1.5 rounded-full perf-dot-bad" />
+                  Needs Attention
+                </span>
+              </div>
+            </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -728,7 +746,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="w-9 h-9 rounded-full border border-[#C6C1B5] bg-white hover:border-[#1C1C1A] flex items-center justify-center text-[#1C1C1A] transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full border border-[#C6C1B5] bg-white hover:border-[#16A34A] hover:text-[#15803D] flex items-center justify-center text-[#1C1C1A] transition-colors cursor-pointer"
               title="Themes, defaults & settings"
               aria-label="Themes, defaults and settings"
             >
@@ -738,7 +756,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#0F766E] bg-[#F0FDFA] hover:bg-[#0F766E] hover:text-white text-xs sm:text-sm font-medium text-[#0F766E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#16A34A] perf-card-good hover:bg-[#16A34A] hover:text-white text-xs sm:text-sm font-semibold perf-text-good transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="Get Cloudflare and LAN view-only links"
               >
                 <Share2 className="w-3.5 h-3.5" />
@@ -750,7 +768,7 @@ export default function App() {
                 type="button"
                 onClick={() => setResetOpen(true)}
                 disabled={!hasData}
-                className="px-4 py-1.5 rounded-full border border-[#1C1C1A] bg-white hover:bg-[#1C1C1A] hover:text-white text-sm font-medium text-[#1C1C1A] transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-1.5 rounded-full border border-[#FCA5A5] bg-white perf-text-bad hover:bg-[#DC2626] hover:border-[#DC2626] hover:text-white text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset
               </button>
@@ -758,7 +776,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setInfoOpen(true)}
-              className="w-9 h-9 rounded-full border border-[#C6C1B5] bg-white hover:border-[#1C1C1A] flex items-center justify-center text-[#1C1C1A] transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full border border-[#C6C1B5] bg-white hover:border-[#EAB308] hover:text-[#A16207] flex items-center justify-center text-[#1C1C1A] transition-colors cursor-pointer"
               title="Simple guide to all modules"
               aria-label="Simple guide to all modules"
             >
@@ -770,14 +788,17 @@ export default function App() {
         {/* Sub-Toolbar: Module Title | Centered Enlarged Region & Store Filters | Active Default Chip */}
         <div className="px-5 sm:px-8 pt-5 pb-3 space-y-3 max-w-[1600px] mx-auto w-full">
           <div className="grid grid-cols-1 xl:grid-cols-[1fr_auto_1fr] items-center gap-3.5">
-            <div className="text-lg font-semibold text-[#1C1C1A] truncate">
-              {MODULE_TITLES[activeModule]}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full perf-dot-good shrink-0 shadow-[0_0_0_4px_var(--perf-good-bg-strong)]" />
+              <div className="text-lg font-bold text-[#1C1C1A] truncate">
+                {MODULE_TITLES[activeModule]}
+              </div>
             </div>
 
             {/* Centered & Enlarged Searchable Global Region and Store Filter */}
             <div className="flex flex-wrap items-center justify-center gap-3">
               <div className="inline-flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-[#0F766E] shrink-0" />
+                <MapPin className="w-5 h-5 perf-text-good shrink-0" />
                 <SearchableSelect
                   id="global-region-select"
                   ariaLabel="Set Region"
@@ -793,13 +814,13 @@ export default function App() {
                     ...(overview?.regions || []).map((r) => ({ value: r, label: r })),
                   ]}
                   searchPlaceholder="Search region…"
-                  className="border-[#1C1C1A] min-w-[215px] sm:min-w-[235px]"
+                  className="border-[#16A34A]/60 min-w-[215px] sm:min-w-[235px]"
                 />
               </div>
 
               {hasData && visibleStores.length > 0 && (
                 <div className="inline-flex items-center gap-2">
-                  <Store className="w-5 h-5 text-[#0F766E] shrink-0" />
+                  <Store className="w-5 h-5 perf-text-good shrink-0" />
                   <SearchableSelect
                     ariaLabel="Filter by Store"
                     variant="pill-lg"
@@ -814,7 +835,7 @@ export default function App() {
                       })),
                     ]}
                     searchPlaceholder="Type store name or code…"
-                    className="border-[#1C1C1A] min-w-[260px] sm:min-w-[310px] max-w-[360px]"
+                    className="border-[#16A34A]/60 min-w-[260px] sm:min-w-[310px] max-w-[360px]"
                   />
                 </div>
               )}
@@ -826,10 +847,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#FAF9F5] border border-[#C6C1B5] text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors max-w-[260px] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium perf-badge-avg hover:opacity-90 transition-opacity max-w-[260px] cursor-pointer"
                   title="Saved default Category / Sub-Category — click to change in Settings"
                 >
-                  <span className="text-[#5E5C56] shrink-0">Default:</span>
+                  <span className="shrink-0 opacity-80">Default:</span>
                   <span className="truncate font-semibold">
                     {settings.defaultCategory !== 'ALL' ? settings.defaultCategory : 'All'}
                     {settings.defaultSubCategory !== 'ALL'
@@ -841,11 +862,11 @@ export default function App() {
             </div>
           </div>
 
-          {/* Global Date Range Filter Strip */}
-          <div className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Global Date Range Filter Strip + Compact Traffic-Light Performance Guide */}
+          <div className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 shadow-[0_1px_6px_rgba(24,24,27,0.03)]">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1C1A]">
-                <CalendarRange className="w-3.5 h-3.5 text-[#5E5C56]" />
+                <CalendarRange className="w-3.5 h-3.5 perf-text-good" />
                 <span>Date Range</span>
               </div>
 
@@ -868,7 +889,7 @@ export default function App() {
                     setStartDate('');
                     setEndDate('');
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#C6C1B5] text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium perf-badge-bad hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                   Clear
@@ -876,51 +897,88 @@ export default function App() {
               )}
             </div>
 
-            <div className="text-[11px] text-[#5E5C56] font-mono">
-              {hasData && overview?.dateRange ? (
-                <>
-                  Showing{' '}
-                  <span className="font-semibold text-[#1C1C1A]">
-                    {formatShortDate(overview.dateRange.min)} – {formatShortDate(overview.dateRange.max)}
-                  </span>
-                  {hasDateFilter && fullMinDate && fullMaxDate && (
-                    <span className="text-[#78756E]">
-                      {' '}
-                      (of {formatShortDate(fullMinDate)} – {formatShortDate(fullMaxDate)})
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <div className="flex md:hidden items-center gap-2.5 font-semibold">
+                <span className="inline-flex items-center gap-1 perf-text-good">
+                  <span className="w-2 h-2 rounded-full perf-dot-good" />
+                  Good
+                </span>
+                <span className="inline-flex items-center gap-1 perf-text-avg">
+                  <span className="w-2 h-2 rounded-full perf-dot-avg" />
+                  Avg
+                </span>
+                <span className="inline-flex items-center gap-1 perf-text-bad">
+                  <span className="w-2 h-2 rounded-full perf-dot-bad" />
+                  Attn
+                </span>
+              </div>
+
+              <div className="text-[#5E5C56] font-mono">
+                {hasData && overview?.dateRange ? (
+                  <>
+                    Showing{' '}
+                    <span className="font-semibold text-[#1C1C1A]">
+                      {formatShortDate(overview.dateRange.min)} – {formatShortDate(overview.dateRange.max)}
                     </span>
-                  )}
-                </>
-              ) : hasData && hasDateFilter ? (
-                <span className="text-[#B91C1C] font-medium">No sales data in selected date range</span>
-              ) : (
-                <span>Load data to filter by dates</span>
-              )}
+                    {hasDateFilter && fullMinDate && fullMaxDate && (
+                      <span className="text-[#78756E]">
+                        {' '}
+                        (of {formatShortDate(fullMinDate)} – {formatShortDate(fullMaxDate)})
+                      </span>
+                    )}
+                  </>
+                ) : hasData && hasDateFilter ? (
+                  <span className="perf-text-bad font-semibold">No sales data in selected date range</span>
+                ) : (
+                  <span>Load data to filter by dates</span>
+                )}
+              </div>
             </div>
           </div>
 
           {/* Dataset Summary Strip visible at the top of every module */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#5E5C56]">Days of Data</span>
-              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+            <div className="bg-white border border-[#DDD9CE] rounded-xl px-3.5 py-2.5 flex items-center justify-between card-interactive">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg perf-card-avg border flex items-center justify-center shrink-0">
+                  <CalendarRange className="w-3.5 h-3.5 perf-text-avg" />
+                </span>
+                <span className="text-[11px] font-semibold text-[#5E5C56] truncate">Days of Data</span>
+              </div>
+              <span className="text-sm font-mono font-bold tabular-nums text-[#1C1C1A]">
                 {hasData && overview ? formatNumber(overview.observedDays) : '0'}
               </span>
             </div>
-            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#5E5C56]">No. of Stores</span>
-              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+            <div className="bg-white border border-[#DDD9CE] rounded-xl px-3.5 py-2.5 flex items-center justify-between card-interactive">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg perf-card-good border flex items-center justify-center shrink-0">
+                  <Store className="w-3.5 h-3.5 perf-text-good" />
+                </span>
+                <span className="text-[11px] font-semibold text-[#5E5C56] truncate">No. of Stores</span>
+              </div>
+              <span className="text-sm font-mono font-bold tabular-nums perf-text-good">
                 {hasData && overview ? formatNumber(overview.totals.stores) : '0'}
               </span>
             </div>
-            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#5E5C56]">No. of Bills</span>
-              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+            <div className="bg-white border border-[#DDD9CE] rounded-xl px-3.5 py-2.5 flex items-center justify-between card-interactive">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg perf-card-good border flex items-center justify-center shrink-0">
+                  <BarChart3 className="w-3.5 h-3.5 perf-text-good" />
+                </span>
+                <span className="text-[11px] font-semibold text-[#5E5C56] truncate">No. of Bills</span>
+              </div>
+              <span className="text-sm font-mono font-bold tabular-nums perf-text-good">
                 {hasData && overview ? formatNumber(overview.totals.orders) : '0'}
               </span>
             </div>
-            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#5E5C56]">No. of Products</span>
-              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+            <div className="bg-white border border-[#DDD9CE] rounded-xl px-3.5 py-2.5 flex items-center justify-between card-interactive">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg perf-card-avg border flex items-center justify-center shrink-0">
+                  <Box className="w-3.5 h-3.5 perf-text-avg" />
+                </span>
+                <span className="text-[11px] font-semibold text-[#5E5C56] truncate">No. of Products</span>
+              </div>
+              <span className="text-sm font-mono font-bold tabular-nums text-[#1C1C1A]">
                 {hasData && overview ? formatNumber(overview.totals.products) : '0'}
               </span>
             </div>

@@ -35,6 +35,12 @@ import {
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import {
+  PERF_CLASSES,
+  PERF_HEX,
+  classifyReliability,
+  classifyTrend,
+} from '../lib/performance.ts';
 
 const FORECAST_DAY_PRESETS = [7, 15, 30, 45, 60, 90];
 
@@ -245,10 +251,10 @@ export function PredictionModule({
     return 'Steady';
   };
 
+  const trendTier = (trend: ForecastTrendLabel) => classifyTrend(trend);
+
   const trendTextClass = (trend: ForecastTrendLabel) => {
-    if (trend === 'Growing') return 'text-[#0F766E]';
-    if (trend === 'Softening') return 'text-[#B91C1C]';
-    return 'text-[#1C1C1A]';
+    return PERF_CLASSES[trendTier(trend)].text;
   };
 
   if (loading && !data) {
@@ -323,9 +329,9 @@ export function PredictionModule({
             <button
               type="button"
               onClick={() => setMetric('revenue')}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 metric === 'revenue'
-                  ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                  ? 'bg-[#15803D] text-white shadow-xs'
                   : 'text-[#5E5C56] hover:text-[#1C1C1A]'
               }`}
             >
@@ -334,9 +340,9 @@ export function PredictionModule({
             <button
               type="button"
               onClick={() => setMetric('quantity')}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 metric === 'quantity'
-                  ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                  ? 'bg-[#15803D] text-white shadow-xs'
                   : 'text-[#5E5C56] hover:text-[#1C1C1A]'
               }`}
             >
@@ -349,7 +355,7 @@ export function PredictionModule({
         <div className="pt-3 border-t border-[#EFECE5] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[#5E5C56]">
-              <CalendarRange className="w-4 h-4 text-[#0F766E] shrink-0" />
+              <CalendarRange className="w-4 h-4 perf-text-good shrink-0" />
               <span>Predict For Next:</span>
             </div>
 
@@ -359,9 +365,9 @@ export function PredictionModule({
                   key={preset}
                   type="button"
                   onClick={() => applyForecastDays(preset)}
-                  className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     forecastDays === preset
-                      ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                      ? 'bg-[#15803D] text-white shadow-xs'
                       : 'text-[#5E5C56] hover:text-[#1C1C1A]'
                   }`}
                 >
@@ -391,80 +397,89 @@ export function PredictionModule({
       </div>
 
       {/* Selected Product Forecast KPI Strip */}
-      {selected && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">
-              Expected Sales (Next {activeDays} Days)
+      {selected && (() => {
+        const sTrend = trendTier(selected.trend);
+        const sRel = classifyReliability(selected.confidencePct);
+        const sTrendCls = PERF_CLASSES[sTrend];
+        const sRelCls = PERF_CLASSES[sRel];
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className={`rounded-xl p-4 card-interactive ${sTrendCls.card}`}>
+              <div className="text-xs font-medium text-[#5E5C56]">
+                Expected Sales (Next {activeDays} Days)
+              </div>
+              <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${sTrendCls.text}`}>
+                {formatCurrency(expectedRevenue, currencySymbol)}
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
+                Range: {formatCurrency(expectedLow, currencySymbol)} –{' '}
+                {formatCurrency(expectedHigh, currencySymbol)}
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-0.5">
+                About {formatQuantity(expectedQty, selected.unit)} ·{' '}
+                {formatNumber(expectedOrders)} bills
+              </div>
             </div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
-              {formatCurrency(expectedRevenue, currencySymbol)}
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Range: {formatCurrency(expectedLow, currencySymbol)} –{' '}
-              {formatCurrency(expectedHigh, currencySymbol)}
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-0.5">
-              About {formatQuantity(expectedQty, selected.unit)} ·{' '}
-              {formatNumber(expectedOrders)} bills
-            </div>
-          </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">
-              Expected Quantity (Next {activeDays} Days)
+            <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 card-interactive">
+              <div className="text-xs font-medium text-[#5E5C56]">
+                Expected Quantity (Next {activeDays} Days)
+              </div>
+              <div className="text-2xl font-mono tabular-nums font-bold text-[#1C1C1A] mt-1">
+                {formatQuantity(expectedQty, selected.unit)}
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
+                Daily avg: {formatQuantity(selected.dailyBaselineQuantity, selected.unit)} / day
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-0.5">
+                About {formatCurrency(selected.dailyBaselineRevenue, currencySymbol)} / day
+              </div>
             </div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-              {formatQuantity(expectedQty, selected.unit)}
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Daily avg: {formatQuantity(selected.dailyBaselineQuantity, selected.unit)} / day
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-0.5">
-              About {formatCurrency(selected.dailyBaselineRevenue, currencySymbol)} / day
-            </div>
-          </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Sales Direction</div>
-            <div
-              className={`text-2xl font-semibold mt-1 flex items-center gap-1.5 ${trendTextClass(selected.trend)}`}
-            >
-              {selected.trend === 'Growing' ? (
-                <ArrowUpRight className="w-5 h-5" />
-              ) : selected.trend === 'Softening' ? (
-                <ArrowDownRight className="w-5 h-5" />
-              ) : (
-                <ArrowRight className="w-5 h-5" />
-              )}
-              <span>{friendlyTrend(selected.trend)}</span>
+            <div className={`rounded-xl p-4 card-interactive ${sTrendCls.card}`}>
+              <div className="text-xs font-medium text-[#5E5C56]">Sales Direction</div>
+              <div
+                className={`text-2xl font-bold mt-1 flex items-center gap-1.5 ${sTrendCls.text}`}
+              >
+                {selected.trend === 'Growing' ? (
+                  <ArrowUpRight className="w-5 h-5" />
+                ) : selected.trend === 'Softening' ? (
+                  <ArrowDownRight className="w-5 h-5" />
+                ) : (
+                  <ArrowRight className="w-5 h-5" />
+                )}
+                <span>{friendlyTrend(selected.trend)}</span>
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
+                Recent change:{' '}
+                <span className={`font-semibold ${sTrendCls.text}`}>
+                  {selected.momentumPct >= 0 ? '+' : ''}
+                  {selected.momentumPct.toFixed(1)}%
+                </span>
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-0.5">
+                6-month estimate: {formatCurrency(selected.forecast6mRevenue, currencySymbol)}
+              </div>
             </div>
-            <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Recent change: {selected.momentumPct >= 0 ? '+' : ''}
-              {selected.momentumPct.toFixed(1)}%
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-0.5">
-              6-month estimate: {formatCurrency(selected.forecast6mRevenue, currencySymbol)}
-            </div>
-          </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">How Reliable Is This?</div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-              {selected.confidencePct}%{' '}
-              <span className="text-sm font-sans font-medium text-[#5E5C56]">
-                ({selected.confidenceLabel})
-              </span>
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-1">
-              Sold on {selected.activeSellingDays} of {selected.observedDays} days
-            </div>
-            <div className="text-xs text-[#5E5C56] mt-0.5">
-              Based on {formatNumber(selected.observedOrders)} past bills
+            <div className={`rounded-xl p-4 card-interactive ${sRelCls.card}`}>
+              <div className="text-xs font-medium text-[#5E5C56]">How Reliable Is This?</div>
+              <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${sRelCls.text}`}>
+                {selected.confidencePct}%{' '}
+                <span className="text-sm font-sans font-semibold">
+                  ({selected.confidenceLabel})
+                </span>
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-1">
+                Sold on {selected.activeSellingDays} of {selected.observedDays} days
+              </div>
+              <div className="text-xs text-[#5E5C56] mt-0.5">
+                Based on {formatNumber(selected.observedOrders)} past bills
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Main Forecast Graph */}
       {selected && (
@@ -485,11 +500,20 @@ export function PredictionModule({
                 Past Daily Sales
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-0.5 bg-[#0F766E] inline-block" />
+                <span
+                  className="w-3 h-0.5 inline-block"
+                  style={{ backgroundColor: PERF_HEX[trendTier(selected.trend)].solid }}
+                />
                 Next {activeDays} Days Estimate
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-2.5 bg-[#0F766E]/15 border border-[#0F766E]/30 inline-block rounded-xs" />
+                <span
+                  className="w-3 h-2.5 inline-block rounded-xs border"
+                  style={{
+                    backgroundColor: `${PERF_HEX[trendTier(selected.trend)].solid}28`,
+                    borderColor: `${PERF_HEX[trendTier(selected.trend)].solid}66`,
+                  }}
+                />
                 Expected Low–High Range
               </span>
               <ExportXlsxButton
@@ -559,8 +583,10 @@ export function PredictionModule({
                           {row.forecast != null && (
                             <>
                               <div className="flex items-center justify-between gap-4">
-                                <span className="text-[#0F766E]">Expected:</span>
-                                <span className="font-mono tabular-nums font-semibold text-[#0F766E]">
+                                <span className={trendTextClass(selected.trend)}>Expected:</span>
+                                <span
+                                  className={`font-mono tabular-nums font-semibold ${trendTextClass(selected.trend)}`}
+                                >
                                   {formatMetric(row.forecast)}
                                 </span>
                               </div>
@@ -591,8 +617,8 @@ export function PredictionModule({
                     dataKey="bandRange"
                     stackId="band"
                     stroke="none"
-                    fill="#0F766E"
-                    fillOpacity={0.14}
+                    fill={PERF_HEX[trendTier(selected.trend)].solid}
+                    fillOpacity={0.18}
                     isAnimationActive={false}
                   />
                   <Line
@@ -608,8 +634,8 @@ export function PredictionModule({
                   <Line
                     type="monotone"
                     dataKey="forecast"
-                    stroke="#0F766E"
-                    strokeWidth={2.25}
+                    stroke={PERF_HEX[trendTier(selected.trend)].solid}
+                    strokeWidth={2.5}
                     dot={false}
                     connectNulls={false}
                     name="Estimated Sales"
@@ -655,7 +681,7 @@ export function PredictionModule({
                   <span className="text-sm font-semibold text-[#1C1C1A]">{item.title}</span>
                   <span className="text-[11px] font-mono text-[#5E5C56]">{item.code}</span>
                 </div>
-                <div className="text-[11px] font-medium uppercase tracking-wide text-[#0F766E]">
+                <div className="text-[11px] font-semibold uppercase tracking-wide perf-text-good">
                   {item.subtitle}
                 </div>
                 <p className="text-xs leading-relaxed text-[#3A3935]">{item.body}</p>
@@ -674,11 +700,15 @@ export function PredictionModule({
             </h3>
             <p className="text-xs text-[#5E5C56] mt-0.5">
               {formatNumber(data.summary.totalProductsForecasted)} products ·{' '}
-              <span className="text-[#0F766E] font-medium">
+              <span className="perf-text-good font-semibold">
                 {data.summary.growingCount} Going Up
               </span>{' '}
-              · {data.summary.stableCount} Steady ·{' '}
-              <span className="text-[#B91C1C] font-medium">
+              ·{' '}
+              <span className="perf-text-avg font-semibold">
+                {data.summary.stableCount} Steady
+              </span>{' '}
+              ·{' '}
+              <span className="perf-text-bad font-semibold">
                 {data.summary.softeningCount} Slowing Down
               </span>{' '}
               · Click any row to see its chart and summary.
@@ -733,37 +763,42 @@ export function PredictionModule({
             <tbody className="divide-y divide-[#EFECE5]">
               {filteredProducts.map((p) => {
                 const isSelected = selected?.productId === p.productId;
+                const pTier = trendTier(p.trend);
+                const rTier = classifyReliability(p.confidencePct);
                 return (
                   <tr
                     key={`${p.storeKey}-${p.productId}`}
                     onClick={() => setSelectedProductId(p.productId)}
                     className={`cursor-pointer transition-colors ${
-                      isSelected ? 'bg-[#F0EFE9]' : 'hover:bg-[#FAF9F5]'
-                    }`}
+                      PERF_CLASSES[pTier].row
+                    } ${isSelected ? 'ring-1 ring-inset ring-[#15803D]' : ''}`}
                   >
                     <td className="py-2.5 px-4">
                       <div className="font-medium text-[#1C1C1A] flex items-center gap-2">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${PERF_CLASSES[pTier].dot}`} />
                         <span>{p.productName}</span>
                         {isSelected && (
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#0F766E]">
+                          <span className="text-[10px] font-mono uppercase tracking-wider font-semibold perf-text-good">
                             Selected
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-[#5E5C56]">
+                      <div className="text-xs text-[#5E5C56] pl-4">
                         {p.category} · {p.unit}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
                       {formatCurrency(p.observedRevenue, currencySymbol)}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-medium">
-                      <span className={trendTextClass(p.trend)}>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-semibold">
+                      <span className={PERF_CLASSES[pTier].text}>
                         {friendlyTrend(p.trend)} ({p.momentumPct >= 0 ? '+' : ''}
                         {p.momentumPct.toFixed(1)}%)
                       </span>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
+                    <td
+                      className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${PERF_CLASSES[pTier].text}`}
+                    >
                       {formatCurrency(p.forecastRevenue, currencySymbol)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
@@ -772,7 +807,9 @@ export function PredictionModule({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
                       {formatNumber(p.forecastOrders)}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs">
+                    <td
+                      className={`py-2.5 px-4 text-right font-mono tabular-nums text-xs font-semibold ${PERF_CLASSES[rTier].text}`}
+                    >
                       {formatPct(p.confidencePct, 0)}
                     </td>
                   </tr>
@@ -833,11 +870,11 @@ export function PredictionModule({
                   <div className="text-[11px] text-[#5E5C56] mt-1">Fixed starting score</div>
                 </div>
 
-                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                <div className="perf-card-good rounded-lg p-3">
                   <div className="text-[11px] font-medium text-[#5E5C56]">
                     Days Sold ({selected.activeSellingDays}/{selected.observedDays} days)
                   </div>
-                  <div className="text-lg font-mono tabular-nums font-semibold text-[#0F766E] mt-0.5">
+                  <div className="text-lg font-mono tabular-nums font-bold perf-text-good mt-0.5">
                     +{breakdown.reliability.coveragePoints.toFixed(1)} pts
                   </div>
                   <div className="text-[11px] text-[#5E5C56] mt-1">
@@ -845,11 +882,11 @@ export function PredictionModule({
                   </div>
                 </div>
 
-                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                <div className="perf-card-good rounded-lg p-3">
                   <div className="text-[11px] font-medium text-[#5E5C56]">
                     Bills Count ({formatNumber(selected.observedOrders)} bills)
                   </div>
-                  <div className="text-lg font-mono tabular-nums font-semibold text-[#0F766E] mt-0.5">
+                  <div className="text-lg font-mono tabular-nums font-bold perf-text-good mt-0.5">
                     +{breakdown.reliability.orderPoints.toFixed(1)} pts
                   </div>
                   <div className="text-[11px] text-[#5E5C56] mt-1">
@@ -857,11 +894,11 @@ export function PredictionModule({
                   </div>
                 </div>
 
-                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                <div className="perf-card-bad rounded-lg p-3">
                   <div className="text-[11px] font-medium text-[#5E5C56]">
                     Ups &amp; Downs Penalty
                   </div>
-                  <div className="text-lg font-mono tabular-nums font-semibold text-[#B45309] mt-0.5">
+                  <div className="text-lg font-mono tabular-nums font-bold perf-text-bad mt-0.5">
                     −{breakdown.reliability.stabilityPenaltyPoints.toFixed(1)} pts
                   </div>
                   <div className="text-[11px] text-[#5E5C56] mt-1">
@@ -869,11 +906,11 @@ export function PredictionModule({
                   </div>
                 </div>
 
-                <div className="bg-[#F0EFE9] border border-[#C6C1B5] rounded-lg p-3">
-                  <div className="text-[11px] font-medium text-[#1C1C1A]">
+                <div className={`${PERF_CLASSES[classifyReliability(breakdown.reliability.finalPct)].card} rounded-lg p-3`}>
+                  <div className="text-[11px] font-semibold text-[#1C1C1A]">
                     Final Reliability Score
                   </div>
-                  <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
+                  <div className={`text-lg font-mono tabular-nums font-bold mt-0.5 ${PERF_CLASSES[classifyReliability(breakdown.reliability.finalPct)].text}`}>
                     {breakdown.reliability.finalPct}%{' '}
                     <span className="text-xs font-sans font-normal text-[#5E5C56]">
                       (raw {breakdown.reliability.rawScore.toFixed(1)})
@@ -888,20 +925,20 @@ export function PredictionModule({
               <div className="px-4 py-2.5 bg-[#FAF9F5] border-t border-[#EFECE5] flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs text-[#5E5C56]">
                 <span className="font-medium text-[#1C1C1A]">Reliability Thresholds:</span>
                 <span>
-                  <strong className="font-mono text-[#0F766E]">
+                  <strong className="font-mono perf-text-good">
                     {breakdown.reliability.thresholds.highMin}%–{breakdown.reliability.scaleMax}%
                   </strong>{' '}
                   = High
                 </span>
                 <span>
-                  <strong className="font-mono text-[#1C1C1A]">
+                  <strong className="font-mono perf-text-avg">
                     {breakdown.reliability.thresholds.moderateMin}%–
                     {breakdown.reliability.thresholds.highMin - 1}%
                   </strong>{' '}
                   = Moderate
                 </span>
                 <span>
-                  <strong className="font-mono text-[#B45309]">
+                  <strong className="font-mono perf-text-bad">
                     {breakdown.reliability.scaleMin}%–
                     {breakdown.reliability.thresholds.moderateMin - 1}%
                   </strong>{' '}
@@ -963,16 +1000,16 @@ export function PredictionModule({
                   </div>
                   <div>
                     Thresholds:{' '}
-                    <span className="font-mono text-[#0F766E]">
+                    <span className="font-mono font-semibold perf-text-good">
                       ≥ +{breakdown.momentum.directionThresholdPct}% Going Up
                     </span>{' '}
                     ·{' '}
-                    <span className="font-mono text-[#1C1C1A]">
+                    <span className="font-mono font-semibold perf-text-avg">
                       −{breakdown.momentum.directionThresholdPct}% to +
                       {breakdown.momentum.directionThresholdPct}% Steady
                     </span>{' '}
                     ·{' '}
-                    <span className="font-mono text-[#B91C1C]">
+                    <span className="font-mono font-semibold perf-text-bad">
                       ≤ −{breakdown.momentum.directionThresholdPct}% Slowing Down
                     </span>
                   </div>

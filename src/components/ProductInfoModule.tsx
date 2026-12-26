@@ -26,6 +26,15 @@ import {
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import {
+  PERF_CLASSES,
+  PERF_HEX,
+  classifyDiscount,
+  classifyPercentile,
+  classifyRatio,
+  classifyVoid,
+  getTierTag,
+} from '../lib/performance.ts';
 
 interface ProductInfoModuleProps {
   overview: WorkspaceOverview;
@@ -268,32 +277,45 @@ export function ProductInfoModule({
                 No products match your active filters.
               </div>
             ) : (
-              products.map((p) => {
+              products.map((p, idx) => {
                 const isSelected = p.productId === selectedId;
+                const tier = classifyPercentile(idx, products.length);
+                const tc = PERF_CLASSES[tier];
+                const maxRev = Math.max(1, products[0]?.totalRevenue || 1);
+                const pctBar = Math.max(4, Math.min(100, (p.totalRevenue / maxRev) * 100));
                 return (
                   <button
                     key={p.productId}
                     type="button"
                     onClick={() => setSelectedId(p.productId)}
-                    className={`w-full text-left px-4 py-3 transition-colors flex items-center justify-between gap-3 cursor-pointer ${
-                      isSelected ? 'bg-[#EFECE5]' : 'hover:bg-[#FAF9F5]'
+                    className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                      isSelected ? `${tc.row} ring-1 ring-inset ${tc.border}` : `${tc.row}`
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-[#1C1C1A] truncate">
-                        {p.name}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${tc.dot}`} />
+                          <span className="text-sm font-semibold text-[#1C1C1A] truncate">
+                            {p.name}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#5E5C56] truncate mt-0.5 pl-3.5">
+                          {p.productId} · {p.category} / {p.subCategory} · {p.unit}
+                        </div>
                       </div>
-                      <div className="text-xs text-[#5E5C56] truncate mt-0.5">
-                        {p.productId} · {p.category} / {p.subCategory} · {p.unit}
+                      <div className="text-right shrink-0">
+                        <div className={`text-sm font-mono tabular-nums font-bold ${tc.text}`}>
+                          {formatCurrency(p.totalRevenue, currencySymbol)}
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums text-[#5E5C56]">
+                          {formatQuantity(p.totalQuantity, p.unit)} ·{' '}
+                          <span className={`font-semibold ${tc.text}`}>{getTierTag(tier)}</span>
+                        </div>
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-mono tabular-nums font-medium text-[#1C1C1A]">
-                        {formatCurrency(p.totalRevenue, currencySymbol)}
-                      </div>
-                      <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
-                        {formatQuantity(p.totalQuantity, p.unit)}
-                      </div>
+                    <div className="mt-1.5 ml-3.5 h-1 rounded-full bg-black/5 overflow-hidden">
+                      <div className={`h-full rounded-full ${tc.bar}`} style={{ width: `${pctBar}%` }} />
                     </div>
                   </button>
                 );
@@ -341,77 +363,104 @@ export function ProductInfoModule({
                       <span className="font-mono">Barcode: {detail.product.barcode}</span>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-xs text-[#5E5C56]">Overall Sales Rank</div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                      #{detail.product.rankByRevenue}{' '}
-                      <span className="text-xs font-normal text-[#5E5C56]">
-                        of {formatNumber(detail.totalCatalogProducts)} (Top{' '}
-                        {Math.max(1, Math.round(100 - detail.overallPercentile))}%)
-                      </span>
-                    </div>
-                  </div>
+                  {(() => {
+                    const rankTier =
+                      detail.overallPercentile >= 66
+                        ? 'good'
+                        : detail.overallPercentile >= 33
+                          ? 'avg'
+                          : 'bad';
+                    const rtc = PERF_CLASSES[rankTier];
+                    return (
+                      <div className={`text-right px-3 py-2 rounded-xl border ${rtc.card}`}>
+                        <div className={`text-[11px] font-semibold uppercase tracking-wider ${rtc.text}`}>
+                          {getTierTag(rankTier)} · Sales Rank
+                        </div>
+                        <div className={`text-lg font-mono tabular-nums font-bold ${rtc.text}`}>
+                          #{detail.product.rankByRevenue}{' '}
+                          <span className="text-xs font-medium opacity-80">
+                            of {formatNumber(detail.totalCatalogProducts)} (Top{' '}
+                            {Math.max(1, Math.round(100 - detail.overallPercentile))}%)
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Primary Metrics Row */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4">
-                  <div>
-                    <div className="text-xs text-[#5E5C56]">Total Sales Value</div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
-                      {formatCurrency(detail.product.totalRevenue, currencySymbol)}
+                {(() => {
+                  const discTier = classifyDiscount(detail.product.discountRatePct);
+                  const voidTier = classifyVoid(detail.product.voidCount > 0 ? Math.max(1.5, (detail.product.voidCount / Math.max(1, detail.product.orderCount)) * 100) : 0);
+                  const covTier = classifyRatio(detail.storeCoveragePct / 100, 0.7, 0.35);
+                  const rankTier = detail.overallPercentile >= 66 ? 'good' : detail.overallPercentile >= 33 ? 'avg' : 'bad';
+                  return (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
+                      <div className={`rounded-xl border p-3 ${PERF_CLASSES[rankTier].card}`}>
+                        <div className="text-xs text-[#5E5C56] font-medium">Total Sales Value</div>
+                        <div className={`text-lg font-mono tabular-nums font-bold mt-0.5 ${PERF_CLASSES[rankTier].text}`}>
+                          {formatCurrency(detail.product.totalRevenue, currencySymbol)}
+                        </div>
+                        <div className="text-xs font-mono text-[#5E5C56]">
+                          {formatPct(detail.product.revenueSharePct, 2)} of total
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-[#DDD9CE] bg-[#FAF9F5] p-3">
+                        <div className="text-xs text-[#5E5C56] font-medium">Total Quantity Sold</div>
+                        <div className="text-lg font-mono tabular-nums font-bold text-[#1C1C1A] mt-0.5">
+                          {formatQuantity(detail.product.totalQuantity, detail.product.unit)}
+                        </div>
+                        <div className="text-xs font-mono text-[#5E5C56]">
+                          Avg {formatCurrencyExact(detail.product.avgPricePerUnit, currencySymbol)} / {detail.product.unit}
+                        </div>
+                      </div>
+                      <div className={`rounded-xl border p-3 ${PERF_CLASSES[covTier].card}`}>
+                        <div className="text-xs text-[#5E5C56] font-medium">No of Bills &amp; Stores</div>
+                        <div className={`text-lg font-mono tabular-nums font-bold mt-0.5 ${PERF_CLASSES[covTier].text}`}>
+                          {formatNumber(detail.product.orderCount)}
+                        </div>
+                        <div className="text-xs font-mono text-[#5E5C56]">
+                          {detail.storeBreakdown.length} / {detail.totalActiveStores} stores (
+                          {formatPct(detail.storeCoveragePct, 0)})
+                        </div>
+                      </div>
+                      <div className={`rounded-xl border p-3 ${PERF_CLASSES[discTier === 'bad' || voidTier === 'bad' ? 'bad' : discTier === 'avg' || voidTier === 'avg' ? 'avg' : 'good'].card}`}>
+                        <div className="text-xs text-[#5E5C56] font-medium">MRP &amp; Discounts</div>
+                        <div className="text-lg font-mono tabular-nums font-bold text-[#1C1C1A] mt-0.5">
+                          {formatCurrencyExact(detail.product.avgMrp, currencySymbol)}
+                        </div>
+                        <div className="text-xs font-mono">
+                          <span className={`font-semibold ${PERF_CLASSES[discTier].text}`}>
+                            Disc {formatPct(detail.product.discountRatePct, 1)}
+                          </span>
+                          <span className="text-[#5E5C56]"> · </span>
+                          <span className={`font-semibold ${PERF_CLASSES[voidTier].text}`}>
+                            Voids {detail.product.voidCount}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs font-mono text-[#5E5C56]">
-                      {formatPct(detail.product.revenueSharePct, 2)} of total
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-[#5E5C56]">Total Quantity Sold</div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
-                      {formatQuantity(detail.product.totalQuantity, detail.product.unit)}
-                    </div>
-                    <div className="text-xs font-mono text-[#5E5C56]">
-                      Avg {formatCurrencyExact(detail.product.avgPricePerUnit, currencySymbol)} / {detail.product.unit}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-[#5E5C56]">No of Bills &amp; Stores</div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
-                      {formatNumber(detail.product.orderCount)}
-                    </div>
-                    <div className="text-xs font-mono text-[#5E5C56]">
-                      {detail.storeBreakdown.length} / {detail.totalActiveStores} stores (
-                      {formatPct(detail.storeCoveragePct, 0)})
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-[#5E5C56]">MRP &amp; Discounts</div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
-                      {formatCurrencyExact(detail.product.avgMrp, currencySymbol)}
-                    </div>
-                    <div className="text-xs font-mono text-[#5E5C56]">
-                      Discount {formatPct(detail.product.discountRatePct, 1)} · Voids {detail.product.voidCount}
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
 
               {/* Highest Selling Store vs Lowest Selling Store */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-                  <div className="flex items-center justify-between text-xs text-[#0F766E] font-medium mb-1.5">
-                    <span>Highest Selling Store</span>
+                <div className="perf-card-good border rounded-xl p-4 card-interactive">
+                  <div className="flex items-center justify-between text-xs perf-text-good font-bold uppercase tracking-wider mb-1.5">
+                    <span>Highest Selling Store · Top</span>
                     <ArrowUpRight className="w-4 h-4" />
                   </div>
                   {detail.topStore ? (
                     <>
-                      <div className="text-base font-semibold text-[#1C1C1A]">
+                      <div className="text-base font-bold text-[#1C1C1A]">
                         {detail.topStore.storeName}
                       </div>
                       <div className="text-xs text-[#5E5C56]">
                         {detail.topStore.storeCode} · {detail.topStore.region}
                       </div>
-                      <div className="mt-3 pt-2.5 border-t border-[#EFECE5] flex items-baseline justify-between text-sm font-mono tabular-nums">
-                        <span className="font-semibold text-[#1C1C1A]">
+                      <div className="mt-3 pt-2.5 border-t border-[#86EFAC]/50 flex items-baseline justify-between text-sm font-mono tabular-nums">
+                        <span className="font-bold perf-text-good">
                           {formatCurrency(detail.topStore.revenue, currencySymbol)}
                         </span>
                         <span className="text-xs text-[#5E5C56]">
@@ -425,21 +474,21 @@ export function ProductInfoModule({
                   )}
                 </div>
 
-                <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-                  <div className="flex items-center justify-between text-xs text-[#B45309] font-medium mb-1.5">
-                    <span>Lowest Selling Store (Active)</span>
+                <div className="perf-card-bad border rounded-xl p-4 card-interactive">
+                  <div className="flex items-center justify-between text-xs perf-text-bad font-bold uppercase tracking-wider mb-1.5">
+                    <span>Lowest Selling Store · Needs Attn</span>
                     <ArrowDownRight className="w-4 h-4" />
                   </div>
                   {detail.leastStore ? (
                     <>
-                      <div className="text-base font-semibold text-[#1C1C1A]">
+                      <div className="text-base font-bold text-[#1C1C1A]">
                         {detail.leastStore.storeName}
                       </div>
                       <div className="text-xs text-[#5E5C56]">
                         {detail.leastStore.storeCode} · {detail.leastStore.region}
                       </div>
-                      <div className="mt-3 pt-2.5 border-t border-[#EFECE5] flex items-baseline justify-between text-sm font-mono tabular-nums">
-                        <span className="font-semibold text-[#1C1C1A]">
+                      <div className="mt-3 pt-2.5 border-t border-[#FCA5A5]/50 flex items-baseline justify-between text-sm font-mono tabular-nums">
+                        <span className="font-bold perf-text-bad">
                           {formatCurrency(detail.leastStore.revenue, currencySymbol)}
                         </span>
                         <span className="text-xs text-[#5E5C56]">
@@ -505,14 +554,25 @@ export function ProductInfoModule({
                             fontSize: 12,
                           }}
                         />
-                        <Area
-                          type="monotone"
-                          dataKey="revenue"
-                          stroke="#1C1C1A"
-                          fill="#1C1C1A"
-                          fillOpacity={0.09}
-                          strokeWidth={2}
-                        />
+                        {(() => {
+                          const trendTier =
+                            detail.overallPercentile >= 66
+                              ? 'good'
+                              : detail.overallPercentile >= 33
+                                ? 'avg'
+                                : 'bad';
+                          const stroke = PERF_HEX[trendTier].solid;
+                          return (
+                            <Area
+                              type="monotone"
+                              dataKey="revenue"
+                              stroke={stroke}
+                              fill={stroke}
+                              fillOpacity={0.18}
+                              strokeWidth={2.5}
+                            />
+                          );
+                        })()}
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -553,29 +613,44 @@ export function ProductInfoModule({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EFECE5]">
-                      {detail.storeBreakdown.map((st) => (
-                        <tr key={st.storeKey} className="hover:bg-[#FAF9F5]">
-                          <td className="py-2.5 px-4">
-                            <span className="font-medium text-[#1C1C1A]">{st.storeName}</span>
-                            <span className="text-xs font-mono text-[#5E5C56] ml-2">
-                              {st.storeCode}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-xs text-[#5E5C56]">{st.region}</td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatQuantity(st.quantity, detail.product.unit)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatNumber(st.orders)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium">
-                            {formatCurrency(st.revenue, currencySymbol)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                            {formatPct(st.sharePct, 1)}
-                          </td>
-                        </tr>
-                      ))}
+                      {detail.storeBreakdown.map((st, idx) => {
+                        const tier = classifyPercentile(idx, detail.storeBreakdown.length);
+                        const tc = PERF_CLASSES[tier];
+                        return (
+                          <tr key={st.storeKey} className={tc.row}>
+                            <td className="py-2.5 px-4">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${tc.dot}`} />
+                                <span className="font-semibold text-[#1C1C1A]">{st.storeName}</span>
+                                <span className="text-xs font-mono text-[#5E5C56]">
+                                  {st.storeCode}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4 text-xs text-[#5E5C56]">{st.region}</td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatQuantity(st.quantity, detail.product.unit)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {formatNumber(st.orders)}
+                            </td>
+                            <td className={`py-2.5 px-4 text-right font-mono tabular-nums font-bold ${tc.text}`}>
+                              {formatCurrency(st.revenue, currencySymbol)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs">
+                              <div className="flex items-center justify-end gap-2">
+                                <span className="w-12 h-1.5 rounded-full bg-black/10 overflow-hidden hidden sm:inline-block">
+                                  <span
+                                    className={`block h-full rounded-full ${tc.bar}`}
+                                    style={{ width: `${Math.max(4, Math.min(100, st.sharePct * 3))}%` }}
+                                  />
+                                </span>
+                                <span className={`font-semibold ${tc.text}`}>{formatPct(st.sharePct, 1)}</span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

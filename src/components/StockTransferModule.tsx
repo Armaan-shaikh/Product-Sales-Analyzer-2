@@ -801,37 +801,37 @@ export function StockTransferModule({
       case 'IMMEDIATE_TRANSFER':
         return {
           label: 'IMMEDIATE TRANSFER',
-          textClass: 'text-[#B91C1C] font-semibold',
-          rowClass: 'bg-[#FEF2F2] hover:bg-[#FEE2E2]/80',
-          dotClass: 'bg-[#B91C1C]',
+          textClass: 'perf-text-bad font-bold',
+          rowClass: 'perf-row-bad',
+          dotClass: 'perf-dot-bad',
         };
       case 'NEEDS_ATTENTION':
         return {
           label: 'NEEDS ATTENTION',
-          textClass: 'text-[#B45309] font-semibold',
-          rowClass: 'bg-[#FFFBEB]/60 hover:bg-[#FEF3C7]/60',
-          dotClass: 'bg-[#B45309]',
+          textClass: 'perf-text-avg font-bold',
+          rowClass: 'perf-row-avg',
+          dotClass: 'perf-dot-avg',
         };
       case 'OVERSTOCK_DONOR':
         return {
           label: 'DONOR SURPLUS',
-          textClass: 'text-[#0F766E] font-medium',
-          rowClass: 'bg-white hover:bg-[#FAF9F5]',
-          dotClass: 'bg-[#0F766E]',
+          textClass: 'perf-text-good font-bold',
+          rowClass: 'perf-row-good',
+          dotClass: 'perf-dot-good',
         };
       case 'NO_SALES_STOCK':
         return {
           label: 'IDLE STOCK',
-          textClass: 'text-[#5E5C56] font-medium',
+          textClass: 'perf-text-avg font-medium',
           rowClass: 'bg-white hover:bg-[#FAF9F5]',
-          dotClass: 'bg-[#8A877F]',
+          dotClass: 'perf-dot-avg',
         };
       default:
         return {
           label: 'HEALTHY',
-          textClass: 'text-[#1C1C1A]',
-          rowClass: 'bg-white hover:bg-[#FAF9F5]',
-          dotClass: 'bg-[#15803D]',
+          textClass: 'perf-text-good font-bold',
+          rowClass: 'perf-row-good',
+          dotClass: 'perf-dot-good',
         };
     }
   };
@@ -1438,20 +1438,20 @@ export function StockTransferModule({
 
           {/* 4 KPI Summary Cards */}
           <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <div className="bg-[#FEF2F2] border border-[#B91C1C]/35 rounded-xl p-5">
+            <div className="perf-card-bad rounded-xl p-5 card-interactive">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#B91C1C]">
+                <span className="text-xs font-bold uppercase tracking-wider perf-text-bad">
                   Immediate Transfer (Red)
                 </span>
-                <AlertTriangle className="w-4 h-4 text-[#B91C1C]" />
+                <AlertTriangle className="w-4 h-4 perf-text-bad" />
               </div>
-              <p className="mt-2 font-mono text-3xl font-bold text-[#B91C1C] tabular-nums">
+              <p className="mt-2 font-mono text-3xl font-bold perf-text-bad tabular-nums">
                 {formatNumber(data.summary.immediateTransferCount)}
               </p>
-              <p className="mt-1.5 text-xs text-[#7F1D1D]">
+              <p className="mt-1.5 text-xs text-[#5E5C56]">
                 {formatNumber(data.summary.zeroStockWithDemandCount)} stockouts/negative · ≤{' '}
                 {data.urgentDays}d cover · Shortage{' '}
-                <span className="font-mono font-semibold">
+                <span className="font-mono font-semibold perf-text-bad">
                   {formatCurrency(data.summary.totalShortageCost, currencySymbol)}
                 </span>
                 {data.summary.reviewedCount > 0 && (
@@ -1460,7 +1460,7 @@ export function StockTransferModule({
                     <button
                       type="button"
                       onClick={() => setActiveTab('reviewed')}
-                      className="font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                      className="font-semibold perf-text-good hover:underline cursor-pointer"
                     >
                       {formatNumber(data.summary.reviewedCount)} moved to Reviewed Stock
                     </button>
@@ -1469,14 +1469,14 @@ export function StockTransferModule({
               </p>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
+            <div className="perf-card-avg rounded-xl p-5 card-interactive">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#B45309]">
+                <span className="text-xs font-bold uppercase tracking-wider perf-text-avg">
                   Needs Attention Soon
                 </span>
-                <Store className="w-4 h-4 text-[#B45309]" />
+                <Store className="w-4 h-4 perf-text-avg" />
               </div>
-              <p className="mt-2 font-mono text-3xl font-bold text-[#B45309] tabular-nums">
+              <p className="mt-2 font-mono text-3xl font-bold perf-text-avg tabular-nums">
                 {formatNumber(data.summary.needsAttentionCount)}
               </p>
               <p className="mt-1.5 text-xs text-[#5E5C56]">
@@ -1485,14 +1485,14 @@ export function StockTransferModule({
               </p>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
+            <div className="perf-card-good rounded-xl p-5 card-interactive">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+                <span className="text-xs font-bold uppercase tracking-wider perf-text-good">
                   Internal Transfers Ready
                 </span>
-                <ArrowLeftRight className="w-4 h-4 text-[#0F766E]" />
+                <ArrowLeftRight className="w-4 h-4 perf-text-good" />
               </div>
-              <p className="mt-2 font-mono text-3xl font-bold text-[#0F766E] tabular-nums">
+              <p className="mt-2 font-mono text-3xl font-bold perf-text-good tabular-nums">
                 {formatNumber(data.summary.suggestedTransferCount)}
               </p>
               <p className="mt-1.5 text-xs text-[#5E5C56]">
@@ -1504,19 +1504,21 @@ export function StockTransferModule({
               </p>
             </div>
 
-            <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
+            <div className="perf-card-good rounded-xl p-5 card-interactive">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#5E5C56]">
+                <span className="text-xs font-bold uppercase tracking-wider perf-text-good">
                   {isStockLevelFormat ? 'Current Stock & Donors' : 'Closing Stock & Donors'}
                 </span>
-                <PackageCheck className="w-4 h-4 text-[#1C1C1A]" />
+                <PackageCheck className="w-4 h-4 perf-text-good" />
               </div>
               <p className="mt-2 font-mono text-3xl font-bold text-[#1C1C1A] tabular-nums">
                 {formatCurrency(data.summary.totalClosingCost, currencySymbol)}
               </p>
               <p className="mt-1.5 text-xs text-[#5E5C56]">
-                {formatNumber(data.summary.healthyCount)} healthy ·{' '}
-                {formatNumber(data.summary.overstockCount)} overstock/WH donors ·{' '}
+                <span className="perf-text-good font-semibold">
+                  {formatNumber(data.summary.healthyCount)} healthy
+                </span>{' '}
+                · {formatNumber(data.summary.overstockCount)} overstock/WH donors ·{' '}
                 {formatNumber(data.summary.noSalesStockCount)} idle SKUs
               </p>
             </div>
@@ -1524,19 +1526,19 @@ export function StockTransferModule({
 
           {/* View Navigation Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDD9CE]">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 flex-wrap">
               <button
                 type="button"
                 onClick={() => setActiveTab('alerts')}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeTab === 'alerts'
-                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    ? 'border-[#DC2626] perf-text-bad'
                     : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
                 }`}
               >
                 Flagged Stock &amp; Cover Check
                 {data.summary.immediateTransferCount > 0 && (
-                  <span className="ml-2 font-mono text-xs font-bold text-[#B91C1C]">
+                  <span className="ml-2 font-mono text-xs font-bold perf-text-bad">
                     ({formatNumber(data.summary.immediateTransferCount)} RED)
                   </span>
                 )}
@@ -1548,9 +1550,9 @@ export function StockTransferModule({
                   setConfirmClearReviews(false);
                   setActiveTab('reviewed');
                 }}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeTab === 'reviewed'
-                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    ? 'border-[#16A34A] perf-text-good'
                     : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
                 }`}
               >
@@ -1558,7 +1560,7 @@ export function StockTransferModule({
                 <span
                   className={`ml-2 font-mono text-xs ${
                     data.summary.reviewedCount > 0
-                      ? 'font-semibold text-[#0F766E]'
+                      ? 'font-bold perf-text-good'
                       : 'text-[#5E5C56]'
                   }`}
                 >
@@ -1569,14 +1571,14 @@ export function StockTransferModule({
               <button
                 type="button"
                 onClick={() => setActiveTab('transfers')}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeTab === 'transfers'
-                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    ? 'border-[#16A34A] perf-text-good'
                     : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
                 }`}
               >
                 Internal Transfer Plan
-                <span className="ml-2 font-mono text-xs text-[#0F766E]">
+                <span className="ml-2 font-mono text-xs font-bold perf-text-good">
                   ({formatNumber(data.summary.suggestedTransferCount)})
                 </span>
               </button>
@@ -1584,9 +1586,9 @@ export function StockTransferModule({
               <button
                 type="button"
                 onClick={() => setActiveTab('stores')}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeTab === 'stores'
-                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    ? 'border-[#EAB308] perf-text-avg'
                     : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
                 }`}
               >
@@ -1599,14 +1601,14 @@ export function StockTransferModule({
               <button
                 type="button"
                 onClick={() => setActiveTab('dead-stock')}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeTab === 'dead-stock'
-                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    ? 'border-[#DC2626] perf-text-bad'
                     : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
                 }`}
               >
                 Dead Stock
-                <span className="ml-2 font-mono text-xs text-[#5E5C56]">
+                <span className="ml-2 font-mono text-xs font-semibold perf-text-bad">
                   ({formatNumber(data.summary.deadStockCount)})
                 </span>
               </button>
@@ -1710,46 +1712,61 @@ export function StockTransferModule({
               <div className="p-4 border-b border-[#ECEAE2] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
-                    { id: 'ALL', label: `All (${formatNumber(data.summary.totalEvaluatedRows)})` },
+                    { id: 'ALL', label: `All (${formatNumber(data.summary.totalEvaluatedRows)})`, tone: 'neutral' as const },
                     {
                       id: 'IMMEDIATE_TRANSFER',
                       label: `Immediate Transfer (${formatNumber(data.summary.immediateTransferCount)})`,
-                      red: true,
+                      tone: 'bad' as const,
                     },
                     {
                       id: 'NEEDS_ATTENTION',
                       label: `Needs Attention (${formatNumber(data.summary.needsAttentionCount)})`,
+                      tone: 'avg' as const,
                     },
                     {
                       id: 'OVERSTOCK_DONOR',
                       label: `Donor Surplus (${formatNumber(data.summary.overstockCount)})`,
+                      tone: 'good' as const,
                     },
                     {
                       id: 'HEALTHY',
                       label: `Healthy (${formatNumber(data.summary.healthyCount)})`,
+                      tone: 'good' as const,
                     },
                     {
                       id: 'NO_SALES_STOCK',
                       label: `Idle Stock (${formatNumber(data.summary.noSalesStockCount)})`,
+                      tone: 'avg' as const,
                     },
-                  ].map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setStatusFilter(f.id)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
-                        statusFilter === f.id
-                          ? f.red
-                            ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
-                            : 'bg-[#1C1C1A] text-[#F6F5F0] border-[#1C1C1A]'
-                          : f.red
-                            ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#B91C1C]/35 hover:border-[#B91C1C]'
-                            : 'bg-white text-[#5E5C56] border-[#DDD9CE] hover:border-[#1C1C1A] hover:text-[#1C1C1A]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+                  ].map((f) => {
+                    const isActive = statusFilter === f.id;
+                    const cls =
+                      f.tone === 'bad'
+                        ? isActive
+                          ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                          : 'perf-card-bad perf-text-bad'
+                        : f.tone === 'avg'
+                          ? isActive
+                            ? 'bg-[#CA8A04] text-white border-[#CA8A04]'
+                            : 'perf-card-avg perf-text-avg'
+                          : f.tone === 'good'
+                            ? isActive
+                              ? 'bg-[#15803D] text-white border-[#15803D]'
+                              : 'perf-card-good perf-text-good'
+                            : isActive
+                              ? 'bg-[#1C1C1A] text-[#F6F5F0] border-[#1C1C1A]'
+                              : 'bg-white text-[#5E5C56] border-[#DDD9CE] hover:border-[#1C1C1A] hover:text-[#1C1C1A]';
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setStatusFilter(f.id)}
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${cls}`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="relative w-full lg:w-72">
@@ -2127,24 +2144,24 @@ export function StockTransferModule({
                         return (
                           <tr
                             key={item.reviewKey}
-                            className="bg-white hover:bg-[#FAF9F5] transition-colors"
+                            className="perf-row-good transition-colors"
                           >
                             <td className="py-3 px-3 align-top whitespace-nowrap">
                               <div className="flex items-center gap-1.5">
                                 <span
                                   className={`w-2 h-2 rounded-full shrink-0 ${
-                                    wasImmediate ? 'bg-[#B91C1C]' : 'bg-[#B45309]'
+                                    wasImmediate ? 'perf-dot-bad' : 'perf-dot-avg'
                                   }`}
                                 />
                                 <span
                                   className={`text-[11px] font-semibold tracking-wide ${
-                                    wasImmediate ? 'text-[#B91C1C]' : 'text-[#B45309]'
+                                    wasImmediate ? 'perf-text-bad' : 'perf-text-avg'
                                   }`}
                                 >
                                   {wasImmediate ? 'WAS IMMEDIATE' : 'WAS ATTENTION'}
                                 </span>
                               </div>
-                              <div className="text-[10px] font-mono font-semibold text-[#0F766E] mt-1 pl-3.5">
+                              <div className="text-[10px] font-mono font-bold perf-text-good mt-1 pl-3.5">
                                 REVIEW DONE
                               </div>
                               {!item.inCurrentSnapshot && (
@@ -2341,9 +2358,7 @@ export function StockTransferModule({
                           <tr
                             key={tr.transferId}
                             className={
-                              isImmediate
-                                ? 'bg-[#FEF2F2]/75 hover:bg-[#FEE2E2]/70'
-                                : 'bg-white hover:bg-[#FAF9F5]'
+                              isImmediate ? 'perf-row-bad' : 'perf-row-avg'
                             }
                           >
                             <td className="py-3 px-3 align-top whitespace-nowrap">
@@ -2351,8 +2366,8 @@ export function StockTransferModule({
                                 {tr.transferId}
                               </div>
                               <div
-                                className={`text-[11px] font-semibold mt-0.5 ${
-                                  isImmediate ? 'text-[#B91C1C]' : 'text-[#B45309]'
+                                className={`text-[11px] font-bold mt-0.5 ${
+                                  isImmediate ? 'perf-text-bad' : 'perf-text-avg'
                                 }`}
                               >
                                 {isImmediate ? 'IMMEDIATE' : 'REPLENISH'}
@@ -2373,7 +2388,7 @@ export function StockTransferModule({
 
                             <td className="py-3 px-3 align-top">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold text-[#0F766E]">
+                                <span className="font-semibold perf-text-good">
                                   {tr.fromStoreName}
                                 </span>
                                 <ArrowRight className="w-3.5 h-3.5 text-[#5E5C56] shrink-0" />
@@ -2384,7 +2399,7 @@ export function StockTransferModule({
                               <div className="text-[11px] text-[#5E5C56] mt-0.5">
                                 {tr.fromSourceType} ({tr.fromRegion}) → {tr.toRegion}
                                 {tr.distanceKm != null ? (
-                                  <span className="font-mono font-semibold text-[#0F766E]">
+                                  <span className="font-mono font-semibold perf-text-good">
                                     {' '}
                                     · {tr.distanceKm.toFixed(1)} km away
                                   </span>
@@ -2401,11 +2416,11 @@ export function StockTransferModule({
                             </td>
 
                             <td className="py-3 px-3 align-top text-right font-mono tabular-nums whitespace-nowrap">
-                              <span className={isImmediate ? 'text-[#B91C1C] font-semibold' : 'text-[#B45309]'}>
+                              <span className={isImmediate ? 'perf-text-bad font-bold' : 'perf-text-avg font-semibold'}>
                                 {tr.recipientCoverDaysBefore.toFixed(1)}d
                               </span>
                               <span className="text-[#5E5C56] mx-1">→</span>
-                              <span className="text-[#0F766E] font-semibold">
+                              <span className="perf-text-good font-bold">
                                 {tr.recipientCoverDaysAfter.toFixed(1)}d
                               </span>
                             </td>
@@ -2499,14 +2514,14 @@ export function StockTransferModule({
                         <Bar
                           dataKey="immediate"
                           stackId="risk"
-                          fill="#B91C1C"
+                          fill="#DC2626"
                           radius={[0, 0, 0, 0]}
                           name="immediate"
                         />
                         <Bar
                           dataKey="attention"
                           stackId="risk"
-                          fill="#D97706"
+                          fill="#EAB308"
                           radius={[4, 4, 0, 0]}
                           name="attention"
                         />
@@ -2532,10 +2547,10 @@ export function StockTransferModule({
                         <th className="py-2.5 px-3">Store / Source</th>
                         <th className="py-2.5 px-3">Region</th>
                         <th className="py-2.5 px-3 text-right">Total SKUs</th>
-                        <th className="py-2.5 px-3 text-right text-[#B91C1C]">Immediate (Red)</th>
-                        <th className="py-2.5 px-3 text-right text-[#B45309]">Attention</th>
-                        <th className="py-2.5 px-3 text-right">Healthy</th>
-                        <th className="py-2.5 px-3 text-right text-[#0F766E]">Donor Surplus</th>
+                        <th className="py-2.5 px-3 text-right perf-text-bad">Immediate (Red)</th>
+                        <th className="py-2.5 px-3 text-right perf-text-avg">Attention</th>
+                        <th className="py-2.5 px-3 text-right perf-text-good">Healthy</th>
+                        <th className="py-2.5 px-3 text-right perf-text-good">Donor Surplus</th>
                         <th className="py-2.5 px-3 text-right">Negative Rows</th>
                         <th className="py-2.5 px-3 text-right">Shortage Cost</th>
                         <th className="py-2.5 px-3 text-right">
@@ -2556,8 +2571,10 @@ export function StockTransferModule({
                           }}
                           className={`cursor-pointer transition-colors ${
                             st.immediateTransferCount > 0
-                              ? 'bg-[#FEF2F2]/55 hover:bg-[#FEE2E2]/70'
-                              : 'bg-white hover:bg-[#FAF9F5]'
+                              ? 'perf-row-bad'
+                              : st.needsAttentionCount > 0
+                                ? 'perf-row-avg'
+                                : 'perf-row-good'
                           }`}
                         >
                           <td className="py-3 px-3">
@@ -2570,22 +2587,22 @@ export function StockTransferModule({
                           <td className="py-3 px-3 text-right font-mono tabular-nums">
                             {formatNumber(st.totalSkus)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono font-bold tabular-nums text-[#B91C1C]">
+                          <td className="py-3 px-3 text-right font-mono font-bold tabular-nums perf-text-bad">
                             {formatNumber(st.immediateTransferCount)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums text-[#B45309]">
+                          <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums perf-text-avg">
                             {formatNumber(st.needsAttentionCount)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
+                          <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums perf-text-good">
                             {formatNumber(st.healthyCount)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums text-[#0F766E]">
+                          <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums perf-text-good">
                             {formatNumber(st.overstockCount)}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#B91C1C]">
+                          <td className="py-3 px-3 text-right font-mono tabular-nums perf-text-bad">
                             {st.negativeStockCount > 0 ? formatNumber(st.negativeStockCount) : '0'}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#B91C1C]">
+                          <td className="py-3 px-3 text-right font-mono tabular-nums perf-text-bad font-semibold">
                             {formatCurrency(st.totalShortageCost, currencySymbol)}
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
@@ -2750,7 +2767,7 @@ export function StockTransferModule({
                         return (
                           <tr
                             key={item.productId}
-                            className="bg-white hover:bg-[#FAF9F5] transition-colors"
+                            className={`${isNegOnly ? 'perf-row-bad' : 'perf-row-avg'} transition-colors`}
                           >
                             <td className="py-3 px-3 align-top max-w-[260px]">
                               <div className="font-semibold text-[#1C1C1A] truncate" title={item.productName}>

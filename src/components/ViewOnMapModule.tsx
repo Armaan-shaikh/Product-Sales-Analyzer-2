@@ -25,6 +25,7 @@ import type {
 } from '../types/pio.ts';
 import { apiJson, buildScopeQuery, formatCurrency, formatNumber, formatPct } from '../lib/format.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { PERF_CLASSES, classifyRatio } from '../lib/performance.ts';
 
 interface ViewOnMapModuleProps {
   overview: WorkspaceOverview | null;
@@ -327,6 +328,7 @@ export function ViewOnMapModule({
       const maxRev = Math.max(1, ...mappedRegions.map((r) => r.revenue));
       for (const r of mappedRegions) {
         const ratio = Math.max(0, Math.min(1, r.revenue / maxRev));
+        const tier = classifyRatio(ratio);
         const scaleClass =
           ratio >= 0.65
             ? 'pio-map-region-lg'
@@ -340,7 +342,7 @@ export function ViewOnMapModule({
         const storeText = `${r.mappedStoreCount}${r.mappedStoreCount !== r.storeCount ? `/${r.storeCount}` : ''} stores`;
 
         const html = `
-          <div class="pio-map-region-pin ${scaleClass}">
+          <div class="pio-map-region-pin ${scaleClass} pio-tier-${tier}">
             <div class="pio-map-region-card">
               <div class="pio-map-region-name">${regionLabel}</div>
               <div class="pio-map-region-rev">${escapeHtml(revShort)}</div>
@@ -847,9 +849,9 @@ export function ViewOnMapModule({
                   key={mode.id}
                   type="button"
                   onClick={() => setViewMode(mode.id)}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                     viewMode === mode.id
-                      ? 'bg-[#1C1C1A] text-white'
+                      ? 'bg-[#15803D] text-white shadow-xs'
                       : 'text-[#5E5C56] hover:text-[#1C1C1A]'
                   }`}
                 >
@@ -886,19 +888,19 @@ export function ViewOnMapModule({
         <div
           className={`grid grid-cols-2 ${isSpecificProductSelected ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2.5 pt-1`}
         >
-          <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
-            <div className="text-[11px] font-medium text-[#5E5C56]">
+          <div className="rounded-lg perf-card-good px-3 py-2">
+            <div className="text-[11px] font-semibold perf-text-good">
               {activeFilterSummary ? 'Filtered Revenue' : 'Total Revenue'}
             </div>
-            <div className="text-base font-mono font-semibold tabular-nums text-[#1C1C1A]">
+            <div className="text-base font-mono font-bold tabular-nums perf-text-good">
               {formatCurrency(data?.totals.revenue || 0, currencySymbol)}
             </div>
           </div>
 
           {isSpecificProductSelected && (
-            <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
-              <div className="text-[11px] font-medium text-[#5E5C56]">Product Qty</div>
-              <div className="text-base font-mono font-semibold tabular-nums text-[#0F766E]">
+            <div className="rounded-lg perf-card-avg px-3 py-2">
+              <div className="text-[11px] font-semibold perf-text-avg">Product Qty</div>
+              <div className="text-base font-mono font-bold tabular-nums perf-text-avg">
                 {formatProductQty(data?.totals.quantity || 0)}
               </div>
             </div>
@@ -908,14 +910,30 @@ export function ViewOnMapModule({
             <div className="text-[11px] font-medium text-[#5E5C56]">
               {data?.filtersApplied.isItemFiltered ? 'Bills Containing Item' : 'No. of Bills'}
             </div>
-            <div className="text-base font-mono font-semibold tabular-nums text-[#1C1C1A]">
+            <div className="text-base font-mono font-bold tabular-nums text-[#1C1C1A]">
               {formatNumber(data?.totals.orders || 0)}
             </div>
           </div>
 
-          <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
+          <div
+            className={`rounded-lg px-3 py-2 ${
+              (data?.totals.mappedStores || 0) >= (data?.totals.stores || 1)
+                ? 'perf-card-good'
+                : (data?.totals.mappedStores || 0) > 0
+                  ? 'perf-card-avg'
+                  : 'perf-card-bad'
+            }`}
+          >
             <div className="text-[11px] font-medium text-[#5E5C56]">Mapped Stores</div>
-            <div className="text-base font-mono font-semibold tabular-nums text-[#0F766E]">
+            <div
+              className={`text-base font-mono font-bold tabular-nums ${
+                (data?.totals.mappedStores || 0) >= (data?.totals.stores || 1)
+                  ? 'perf-text-good'
+                  : (data?.totals.mappedStores || 0) > 0
+                    ? 'perf-text-avg'
+                    : 'perf-text-bad'
+              }`}
+            >
               {formatNumber(data?.totals.mappedStores || 0)}
               <span className="text-[#5E5C56] font-normal text-xs">
                 {' '}
@@ -927,7 +945,7 @@ export function ViewOnMapModule({
           <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEAE2] px-3 py-2">
             <div className="text-[11px] font-medium text-[#5E5C56]">Current View</div>
             <div className="text-sm font-semibold text-[#1C1C1A] flex items-center gap-1.5 mt-0.5">
-              <Navigation className="w-3.5 h-3.5 text-[#0F766E]" />
+              <Navigation className="w-3.5 h-3.5 perf-text-good" />
               <span>
                 {effectiveLevel === 'regions'
                   ? `Regions (${mappedRegions.length})`
@@ -966,6 +984,21 @@ export function ViewOnMapModule({
               <span>Updating map…</span>
             </div>
           )}
+
+          <div className="absolute top-3 left-14 z-[400] px-3 py-1.5 rounded-lg bg-white/95 border border-[#C6C1B5] text-[11px] shadow-sm flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-semibold perf-text-good">
+              <span className="w-2.5 h-2.5 rounded-full perf-dot-good" />
+              Top Performers
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-semibold perf-text-avg">
+              <span className="w-2.5 h-2.5 rounded-full perf-dot-avg" />
+              Average
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-semibold perf-text-bad">
+              <span className="w-2.5 h-2.5 rounded-full perf-dot-bad" />
+              Needs Attention
+            </span>
+          </div>
 
           <div className="absolute bottom-3 left-3 z-[400] px-3 py-1.5 rounded-lg bg-white/95 border border-[#C6C1B5] text-[11px] text-[#5E5C56] shadow-sm">
             {effectiveLevel === 'regions' ? (
@@ -1040,32 +1073,53 @@ export function ViewOnMapModule({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECEAE2] text-xs">
-                {filteredTableRegions.map((r) => (
-                  <tr
-                    key={r.region}
-                    onClick={() => focusRegion(r.region)}
-                    className={`${r.latitude !== null ? 'cursor-pointer hover:bg-[#FAF9F5]' : 'opacity-70'}`}
-                  >
-                    <td className="py-2.5 px-4 font-semibold text-[#1C1C1A]">{r.region}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
-                      {r.mappedStoreCount} / {r.storeCount}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                      {formatCurrency(r.revenue, currencySymbol)}
-                    </td>
-                    {isSpecificProductSelected && (
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
-                        {formatProductQty(r.quantity)}
-                      </td>
-                    )}
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
-                      {formatNumber(r.orders)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
-                      {formatPct(r.sharePct, 1)}
-                    </td>
-                  </tr>
-                ))}
+                {(() => {
+                  const maxRev = Math.max(1, ...filteredTableRegions.map((x) => x.revenue));
+                  return filteredTableRegions.map((r) => {
+                    const ratio = r.revenue / maxRev;
+                    const tier = classifyRatio(ratio);
+                    const cls = PERF_CLASSES[tier];
+                    return (
+                      <tr
+                        key={r.region}
+                        onClick={() => focusRegion(r.region)}
+                        className={`${cls.row} ${r.latitude !== null ? 'cursor-pointer' : 'opacity-70'}`}
+                      >
+                        <td className="py-2.5 px-4">
+                          <div className="flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
+                            <span className="font-semibold text-[#1C1C1A]">{r.region}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
+                          {r.mappedStoreCount} / {r.storeCount}
+                        </td>
+                        <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${cls.text}`}>
+                          {formatCurrency(r.revenue, currencySymbol)}
+                        </td>
+                        {isSpecificProductSelected && (
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold perf-text-avg">
+                            {formatProductQty(r.quantity)}
+                          </td>
+                        )}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
+                          {formatNumber(r.orders)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <div className="w-12 h-1.5 rounded-full bg-black/5 overflow-hidden hidden sm:block">
+                              <div
+                                className={`h-full rounded-full ${cls.bar}`}
+                                style={{ width: `${Math.max(6, Math.round(ratio * 100))}%` }}
+                              />
+                            </div>
+                            <span className={`font-semibold ${cls.text}`}>{formatPct(r.sharePct, 1)}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  });
+                })()}
               </tbody>
             </table>
           ) : (
@@ -1086,42 +1140,61 @@ export function ViewOnMapModule({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECEAE2] text-xs">
-                {filteredTableStores.map((st) => (
-                  <tr
-                    key={st.storeKey}
-                    onClick={() => st.hasCoords && focusStore(st)}
-                    className={`${st.hasCoords ? 'cursor-pointer hover:bg-[#FAF9F5]' : 'opacity-70'}`}
-                  >
-                    <td className="py-2.5 px-4">
-                      <div className="font-semibold text-[#1C1C1A]">{st.storeName}</div>
-                      {st.storeCode && (
-                        <div className="text-[11px] font-mono text-[#5E5C56]">{st.storeCode}</div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-[#5E5C56]">{st.region}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                      {formatCurrency(st.revenue, currencySymbol)}
-                    </td>
-                    {isSpecificProductSelected && (
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
-                        {formatProductQty(st.quantity)}
-                      </td>
-                    )}
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
-                      {formatNumber(st.orders)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
-                      {formatPct(st.sharePct, 1)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right">
-                      {st.hasCoords ? (
-                        <span className="text-[11px] font-semibold text-[#0F766E]">Mapped</span>
-                      ) : (
-                        <span className="text-[11px] text-[#B45309]">Missing</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {(() => {
+                  const maxRev = Math.max(1, ...filteredTableStores.map((x) => x.revenue));
+                  return filteredTableStores.map((st) => {
+                    const ratio = st.revenue / maxRev;
+                    const tier = st.revenue <= 0 ? 'bad' : classifyRatio(ratio);
+                    const cls = PERF_CLASSES[tier];
+                    return (
+                      <tr
+                        key={st.storeKey}
+                        onClick={() => st.hasCoords && focusStore(st)}
+                        className={`${cls.row} ${st.hasCoords ? 'cursor-pointer' : 'opacity-70'}`}
+                      >
+                        <td className="py-2.5 px-4">
+                          <div className="flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
+                            <div className="font-semibold text-[#1C1C1A]">{st.storeName}</div>
+                          </div>
+                          {st.storeCode && (
+                            <div className="text-[11px] font-mono text-[#5E5C56] pl-4">{st.storeCode}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-[#5E5C56]">{st.region}</td>
+                        <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${cls.text}`}>
+                          {formatCurrency(st.revenue, currencySymbol)}
+                        </td>
+                        {isSpecificProductSelected && (
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold perf-text-avg">
+                            {formatProductQty(st.quantity)}
+                          </td>
+                        )}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
+                          {formatNumber(st.orders)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <div className="w-12 h-1.5 rounded-full bg-black/5 overflow-hidden hidden sm:block">
+                              <div
+                                className={`h-full rounded-full ${cls.bar}`}
+                                style={{ width: `${Math.max(4, Math.round(ratio * 100))}%` }}
+                              />
+                            </div>
+                            <span className={`font-semibold ${cls.text}`}>{formatPct(st.sharePct, 1)}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {st.hasCoords ? (
+                            <span className="text-[11px] font-semibold perf-text-good">Mapped</span>
+                          ) : (
+                            <span className="text-[11px] font-semibold perf-text-bad">Missing</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  });
+                })()}
               </tbody>
             </table>
           )}
