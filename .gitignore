@@ -9,7 +9,11 @@
 /runtime/quebuster-config.json
 /runtime/quebuster-last-error.png
 /runtime/reviewed-stock.json
+/runtime/*.db
+/runtime/*.db-wal
+/runtime/*.db-shm
 /stock-inbox/
+/sales-inbox/
 /runtime/node_modules/
 .DS_Store
 /*.log

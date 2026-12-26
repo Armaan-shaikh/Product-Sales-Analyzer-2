@@ -960,7 +960,7 @@ function inferRegionFromFileName(fileName: string): string {
   return 'General Region';
 }
 
-async function computeFileSha256(filePath: string): Promise<string> {
+export async function computeFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
     const stream = fs.createReadStream(filePath);
@@ -976,6 +976,14 @@ function yieldEventLoop(): Promise<void> {
 
 class JobManager {
   private jobs = new Map<string, IngestJob>();
+  private queue: Array<{
+    job: IngestJob;
+    filePath: string;
+    originalName: string;
+    fileSizeBytes: number;
+    preserveSourceFile: boolean;
+  }> = [];
+  private active = false;
 
   createJob(fileName: string, fileSizeBytes: number): IngestJob {
     const job: IngestJob = {
@@ -1002,22 +1010,68 @@ class JobManager {
 
   enqueueFileJob(tempFilePath: string, originalName: string, fileSizeBytes: number): IngestJob {
     const job = this.createJob(originalName, fileSizeBytes);
-    setImmediate(() => {
-      void this.processUploadedFile(job, tempFilePath, originalName, fileSizeBytes);
+    this.queue.push({
+      job,
+      filePath: tempFilePath,
+      originalName,
+      fileSizeBytes,
+      preserveSourceFile: false,
     });
+    this.drain();
     return job;
+  }
+
+  enqueueLocalFileJob(
+    localFilePath: string,
+    originalName: string,
+    fileSizeBytes: number,
+  ): IngestJob {
+    const job = this.createJob(originalName, fileSizeBytes);
+    this.queue.push({
+      job,
+      filePath: localFilePath,
+      originalName,
+      fileSizeBytes,
+      preserveSourceFile: true,
+    });
+    this.drain();
+    return job;
+  }
+
+  private drain(): void {
+    if (this.active) return;
+    const next = this.queue.shift();
+    if (!next) return;
+    this.active = true;
+    setImmediate(() => {
+      void this.processUploadedFile(
+        next.job,
+        next.filePath,
+        next.originalName,
+        next.fileSizeBytes,
+        next.preserveSourceFile,
+      ).finally(() => {
+        this.active = false;
+        this.drain();
+      });
+    });
   }
 
   private async processUploadedFile(
     job: IngestJob,
-    tempFilePath: string,
+    sourceFilePath: string,
     originalName: string,
     fileSizeBytes: number,
+    preserveSourceFile: boolean,
   ) {
-    const resolvedPath = path.resolve(tempFilePath);
-    if (!resolvedPath.startsWith(UPLOAD_DIR + path.sep)) {
+    const resolvedPath = path.resolve(sourceFilePath);
+    const salesInboxDir = path.resolve(process.cwd(), 'sales-inbox');
+    const inTempUploads = resolvedPath.startsWith(UPLOAD_DIR + path.sep);
+    const inSalesInbox = preserveSourceFile && resolvedPath.startsWith(salesInboxDir + path.sep);
+
+    if (!inTempUploads && !inSalesInbox) {
       job.status = 'failed';
-      job.error = 'Invalid temporary file path.';
+      job.error = 'Invalid file path.';
       job.message = 'Rejected unsafe upload path';
       return;
     }
@@ -1178,10 +1232,12 @@ class JobManager {
       job.message = job.error;
       job.completedAt = new Date().toISOString();
     } finally {
-      try {
-        await fs.promises.unlink(resolvedPath);
-      } catch {
-        // Ignore cleanup errors if already unlinked
+      if (!preserveSourceFile) {
+        try {
+          await fs.promises.unlink(resolvedPath);
+        } catch {
+          // Ignore cleanup errors if already unlinked
+        }
       }
     }
   }

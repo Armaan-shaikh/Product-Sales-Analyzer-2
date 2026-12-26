@@ -19,6 +19,7 @@ import type {
 } from '../src/types/pio.ts';
 import { isClosedStoreName } from './schema.ts';
 import { mapStore } from './mapStore.ts';
+import { persistenceDb } from './persistenceDb.ts';
 import { analyticsStore, type StoreMeta } from './store.ts';
 
 const MERGED_PISTA_CANONICAL_KEY = '__MERGED_PISTA_CALIFORNIA_AKBARI__';
@@ -29,7 +30,7 @@ function isMergedPistaProductName(name: string): boolean {
   return normalized === 'pista california' || normalized === 'pista akbari';
 }
 
-interface StockRecord {
+export interface StockRecord {
   rowKey: string;
   productId: string;
   productName: string;
@@ -87,7 +88,7 @@ interface WideProductRow {
   quantities: Float64Array;
 }
 
-interface WideStockSnapshot {
+export interface WideStockSnapshot {
   storeColumns: WideStoreColumn[];
   products: WideProductRow[];
 }
@@ -1099,6 +1100,7 @@ class StockStore {
     if (!this.meta) return null;
     this.meta.reportDate = sanitizeIsoDate(reportDate);
     this.invalidateCaches();
+    persistenceDb.updateStockReportDate(this.meta);
     return { ...this.meta };
   }
 
@@ -1107,6 +1109,22 @@ class StockStore {
     this.wideSnapshot = null;
     this.meta = null;
     this.invalidateCaches();
+    persistenceDb.clearStockSnapshot();
+  }
+
+  hydrateFromDatabase(): { hasStock: boolean; fileName?: string; format?: string } {
+    const saved = persistenceDb.loadStockSnapshot();
+    if (!saved) return { hasStock: false };
+    this.records.clear();
+    this.wideSnapshot = null;
+    if (saved.format === 'wide') {
+      this.wideSnapshot = saved.wide;
+    } else {
+      this.records = saved.records;
+    }
+    this.meta = saved.meta;
+    this.invalidateCaches();
+    return { hasStock: true, fileName: saved.meta.fileName, format: saved.format };
   }
 
   setWideSnapshot(
@@ -1174,6 +1192,7 @@ class StockStore {
     };
 
     this.invalidateCaches();
+    persistenceDb.saveWideStockSnapshot(wide, this.meta);
     return { ...this.meta };
   }
 
@@ -1259,6 +1278,7 @@ class StockStore {
     };
 
     this.invalidateCaches();
+    persistenceDb.saveRecordStockSnapshot(activeRecords, this.meta);
     return { ...this.meta };
   }
 

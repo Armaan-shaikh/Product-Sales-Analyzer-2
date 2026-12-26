@@ -254,6 +254,9 @@ export default function App() {
   const [uploadTransfers, setUploadTransfers] = useState<UploadTransfer[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isLoadingSample, setIsLoadingSample] = useState(false);
+  const [isImportingInbox, setIsImportingInbox] = useState(false);
+  const [inboxNotice, setInboxNotice] = useState<string | null>(null);
+  const [dbRefreshNonce, setDbRefreshNonce] = useState(0);
   const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
   const [focusedTopN, setFocusedTopN] = useState<{ count: number; nonce: number } | null>(null);
 
@@ -362,6 +365,8 @@ export default function App() {
         );
         if (!stillRunning) {
           setIsLoadingSample(false);
+          setIsImportingInbox(false);
+          setDbRefreshNonce((n) => n + 1);
           void refreshOverview(region, store, startDate, endDate);
         }
       } catch {
@@ -502,6 +507,7 @@ export default function App() {
 
   const handleLoadSample = async () => {
     setUploadError(null);
+    setInboxNotice(null);
     setIsLoadingSample(true);
     try {
       const payload = await apiJson<{ job: IngestJob }>('/api/sample', { method: 'POST' });
@@ -516,6 +522,45 @@ export default function App() {
     }
   };
 
+  const handleImportInbox = async () => {
+    setUploadError(null);
+    setInboxNotice(null);
+    setIsImportingInbox(true);
+    try {
+      const payload = await apiJson<{
+        queuedCount: number;
+        skippedFiles: string[];
+        jobs: IngestJob[];
+      }>('/api/database/import-inbox', { method: 'POST' });
+
+      if (payload.queuedCount > 0) {
+        setRegion('ALL');
+        setStore('ALL');
+        setStartDate('');
+        setEndDate('');
+        setActiveJobs((prev) => [...payload.jobs.reverse(), ...prev]);
+        if (payload.skippedFiles.length > 0) {
+          setInboxNotice(
+            `Queued ${payload.queuedCount} new file(s) from sales-inbox. Skipped ${payload.skippedFiles.length} duplicate(s) already in the database.`,
+          );
+        }
+      } else {
+        setIsImportingInbox(false);
+        setDbRefreshNonce((n) => n + 1);
+        setInboxNotice(
+          payload.skippedFiles.length > 0
+            ? `All ${payload.skippedFiles.length} file(s) in sales-inbox are already saved in the SQLite database.`
+            : 'No .csv or .xlsx files found inside sales-inbox/. Drop your monthly Excel files there first.',
+        );
+      }
+    } catch (err) {
+      setIsImportingInbox(false);
+      setUploadError(
+        err instanceof Error ? err.message : 'Failed to scan sales-inbox folder.',
+      );
+    }
+  };
+
   const handleRemoveFile = async (fileId: string) => {
     try {
       await apiJson(`/api/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
@@ -523,6 +568,7 @@ export default function App() {
       setStore('ALL');
       setStartDate('');
       setEndDate('');
+      setDbRefreshNonce((n) => n + 1);
       await refreshOverview('ALL', 'ALL', '', '');
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to remove file.');
@@ -540,6 +586,8 @@ export default function App() {
       setActiveJobs([]);
       setFocusedProductId(null);
       setResetNonce((n) => n + 1);
+      setDbRefreshNonce((n) => n + 1);
+      setInboxNotice(null);
       setActiveModule('import');
       await refreshOverview('ALL', 'ALL', '', '');
       setResetOpen(false);
@@ -893,9 +941,13 @@ export default function App() {
               currencySymbol={settings.currencySymbol}
               onUploadFiles={handleUploadFiles}
               onLoadSample={handleLoadSample}
+              onImportInbox={handleImportInbox}
               onRemoveFile={handleRemoveFile}
               onNavigate={(m) => setActiveModule(m)}
               isLoadingSample={isLoadingSample}
+              isImportingInbox={isImportingInbox}
+              inboxNotice={inboxNotice}
+              dbRefreshNonce={dbRefreshNonce}
               uploadError={uploadError}
             />
           )}

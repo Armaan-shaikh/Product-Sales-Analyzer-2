@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -11,7 +11,10 @@ import {
   CloudUpload,
   Compass,
   FileSpreadsheet,
+  FolderOpen,
+  HardDrive,
   PieChart,
+  RefreshCw,
   Scale,
   ShieldCheck,
   Store,
@@ -26,8 +29,17 @@ import type {
   ModuleId,
   WorkspaceOverview,
 } from '../types/pio.ts';
-import { formatBytes, formatCurrency, formatNumber } from '../lib/format.ts';
+import { apiJson, formatBytes, formatCurrency, formatNumber } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+
+interface DatabaseStatusResponse {
+  dbPath: string;
+  fileSizeBytes: number;
+  savedSalesFiles: number;
+  hasSavedStock: boolean;
+  salesInboxDir: string;
+  salesInboxFiles: Array<{ fileName: string; fileSizeBytes: number }>;
+}
 
 export interface UploadTransfer {
   id: string;
@@ -49,9 +61,13 @@ interface ImportModuleProps {
   currencySymbol: string;
   onUploadFiles: (files: FileList | File[]) => void;
   onLoadSample: () => void;
+  onImportInbox: () => void;
   onRemoveFile: (fileId: string) => void;
   onNavigate: (moduleId: ModuleId) => void;
   isLoadingSample: boolean;
+  isImportingInbox: boolean;
+  inboxNotice: string | null;
+  dbRefreshNonce: number;
   uploadError: string | null;
 }
 
@@ -148,13 +164,31 @@ export function ImportModule({
   currencySymbol,
   onUploadFiles,
   onLoadSample,
+  onImportInbox,
   onRemoveFile,
   onNavigate,
   isLoadingSample,
+  isImportingInbox,
+  inboxNotice,
+  dbRefreshNonce,
   uploadError,
 }: ImportModuleProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [dbStatus, setDbStatus] = useState<DatabaseStatusResponse | null>(null);
+
+  const loadDbStatus = useCallback(async () => {
+    try {
+      const res = await apiJson<DatabaseStatusResponse>('/api/database/status');
+      setDbStatus(res);
+    } catch {
+      // ignore if older server running
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDbStatus();
+  }, [loadDbStatus, dbRefreshNonce, overview?.files.length]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -329,6 +363,93 @@ export function ImportModule({
           </div>
         )}
       </section>
+
+      {/* Local SQLite Database & Direct Excel Folder Import */}
+      {dbStatus && (
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white border border-[#DDD9CE] rounded-xl px-5 py-4 flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-[#F5FBF9] border border-[#0F766E]/25 text-[#0F766E] shrink-0">
+              <HardDrive className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                  Local SQLite Database Active
+                </h3>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#E6F4F1] text-[#0F766E]">
+                  Auto-loads on restart
+                </span>
+              </div>
+              <p className="text-xs text-[#5E5C56] mt-1">
+                Saved:{' '}
+                <strong className="text-[#1C1C1A]">
+                  {dbStatus.savedSalesFiles} sales file{dbStatus.savedSalesFiles === 1 ? '' : 's'}
+                </strong>{' '}
+                · Stock snapshot:{' '}
+                <strong className="text-[#1C1C1A]">
+                  {dbStatus.hasSavedStock ? 'Saved' : 'Not uploaded yet'}
+                </strong>{' '}
+                · DB Size:{' '}
+                <strong className="font-mono text-[#1C1C1A]">
+                  {formatBytes(dbStatus.fileSizeBytes)}
+                </strong>
+              </p>
+              <p className="text-[11px] font-mono text-[#6B6860] mt-1 truncate" title={dbStatus.dbPath}>
+                {dbStatus.dbPath}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white border border-[#DDD9CE] rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="p-2 rounded-lg bg-[#F6F5F0] border border-[#DDD9CE] text-[#1C1C1A] shrink-0">
+                <FolderOpen className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                  Build Database from Local Excel Folder
+                </h3>
+                <p className="text-xs text-[#5E5C56] mt-0.5">
+                  Copy your 200+ MB <span className="font-mono">.xlsx</span> /{' '}
+                  <span className="font-mono">.csv</span> files once into{' '}
+                  <strong className="text-[#1C1C1A]">sales-inbox</strong> ({dbStatus.salesInboxFiles.length}{' '}
+                  file{dbStatus.salesInboxFiles.length === 1 ? '' : 's'} found) and index straight
+                  into SQLite without browser upload wait.
+                </p>
+                <p className="text-[11px] font-mono text-[#6B6860] mt-1 truncate" title={dbStatus.salesInboxDir}>
+                  {dbStatus.salesInboxDir}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void loadDbStatus()}
+                title="Refresh folder scan"
+                className="p-2 rounded-lg border border-[#C6C1B5] bg-[#F6F5F0] text-[#1C1C1A] hover:bg-[#EFECE5] transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onImportInbox}
+                disabled={isImportingInbox}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#0F766E] text-white hover:bg-[#0D655E] transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                {isImportingInbox
+                  ? 'Indexing Folder...'
+                  : 'Build DB from sales-inbox/'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {inboxNotice && (
+        <div className="p-3 rounded-lg border border-[#0F766E]/30 bg-[#F5FBF9] text-xs text-[#0F766E] font-medium">
+          {inboxNotice}
+        </div>
+      )}
 
       {/* Loaded Regional Files & Schema Check Table (only shown when files exist) */}
       {loadedFiles.length > 0 && (

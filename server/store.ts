@@ -26,6 +26,7 @@ import type {
   WorkspaceOverview,
 } from '../src/types/pio.ts';
 import { getWeekdayInfo } from './schema.ts';
+import { persistenceDb } from './persistenceDb.ts';
 
 export interface StoreMeta {
   storeKey: string;
@@ -418,11 +419,31 @@ class AnalyticsStore {
     return { isDuplicate: false, reason: null };
   }
 
-  addSlice(slice: DatasetSlice): void {
+  addSlice(slice: DatasetSlice, options?: { skipPersist?: boolean }): void {
     this.slices.set(slice.summary.fileId, slice);
     this.dataVersion += 1;
     this.mergedProductsCache.clear();
     this.demandIndexCache.clear();
+    if (!options?.skipPersist) {
+      persistenceDb.saveSalesSlice(slice);
+    }
+  }
+
+  hasFileHash(sha256: string): boolean {
+    for (const s of this.slices.values()) {
+      if (s.summary.sha256 === sha256) return true;
+    }
+    return false;
+  }
+
+  hydrateFromDatabase(): { files: number; rows: number } {
+    const slices = persistenceDb.loadAllSalesSlices();
+    let rows = 0;
+    for (const s of slices) {
+      this.addSlice(s, { skipPersist: true });
+      rows += s.summary.rowCount;
+    }
+    return { files: slices.length, rows };
   }
 
   removeFile(fileId: string): boolean {
@@ -431,6 +452,7 @@ class AnalyticsStore {
       this.dataVersion += 1;
       this.mergedProductsCache.clear();
       this.demandIndexCache.clear();
+      persistenceDb.deleteSalesSlice(fileId);
     }
     return deleted;
   }
@@ -440,6 +462,7 @@ class AnalyticsStore {
     this.dataVersion += 1;
     this.mergedProductsCache.clear();
     this.demandIndexCache.clear();
+    persistenceDb.clearSalesSlices();
   }
 
   hasData(): boolean {

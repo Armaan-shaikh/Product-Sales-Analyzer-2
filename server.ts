@@ -10,7 +10,8 @@ import { buildListWorkbookBuffer } from './server/exportXlsx.ts';
 import { cloudflareTunnel, type CloudflareTunnelStatus } from './server/cloudflareTunnel.ts';
 import { quebusterSync } from './server/quebusterSync.ts';
 import { stockWatcher } from './server/stockWatcher.ts';
-import { jobManager, UPLOAD_DIR } from './server/ingest.ts';
+import { computeFileSha256, jobManager, UPLOAD_DIR } from './server/ingest.ts';
+import { persistenceDb } from './server/persistenceDb.ts';
 import { enqueueSampleDatasetJob } from './server/sampleData.ts';
 import { haversineKm, mapStore } from './server/mapStore.ts';
 import { stockJobManager, stockStore } from './server/stockStore.ts';
@@ -556,6 +557,37 @@ async function startServer() {
   app.post('/api/sample', requireHost, (_req, res) => {
     const job = enqueueSampleDatasetJob();
     res.status(202).json({ job });
+  });
+
+  // --- Persistent Local SQLite Database Status & sales-inbox Folder Builder ---
+  app.get('/api/database/status', (_req, res) => {
+    res.json(persistenceDb.getStatus());
+  });
+
+  app.post('/api/database/import-inbox', requireHost, async (_req, res) => {
+    const files = persistenceDb.listSalesInboxFiles();
+    const jobs = [];
+    const skippedFiles: string[] = [];
+
+    for (const f of files) {
+      try {
+        const sha = await computeFileSha256(f.fullPath);
+        if (analyticsStore.hasFileHash(sha)) {
+          skippedFiles.push(f.fileName);
+          continue;
+        }
+      } catch {
+        // Proceed to let ingest report any file read issue
+      }
+      jobs.push(jobManager.enqueueLocalFileJob(f.fullPath, f.fileName, f.fileSizeBytes));
+    }
+
+    res.status(202).json({
+      queuedCount: jobs.length,
+      skippedFiles,
+      jobs,
+      status: persistenceDb.getStatus(),
+    });
   });
 
   app.get('/api/jobs', (_req, res) => {
@@ -1347,6 +1379,17 @@ async function startServer() {
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
+  }
+
+  const tHydrate = Date.now();
+  const salesHydrated = analyticsStore.hydrateFromDatabase();
+  const stockHydrated = stockStore.hydrateFromDatabase();
+  if (salesHydrated.files > 0 || stockHydrated.hasStock) {
+    console.log(
+      `[PIO DB] Restored ${salesHydrated.files} sales dataset(s) (${salesHydrated.rows.toLocaleString()} rows)${
+        stockHydrated.hasStock ? ` + stock snapshot "${stockHydrated.fileName}"` : ''
+      } from SQLite in ${((Date.now() - tHydrate) / 1000).toFixed(2)}s`,
+    );
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
