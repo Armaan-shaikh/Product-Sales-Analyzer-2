@@ -13,7 +13,7 @@ if not exist "%RUNTIME_DIR%\node.exe" goto :check_global_node
 if not exist "%RUNTIME_DIR%\npm.cmd" goto :check_global_node
 if not exist "%RUNTIME_DIR%\node_modules\npm\bin\npm-cli.js" goto :check_global_node
 if not exist "%RUNTIME_DIR%\node_modules\npm\bin\npm-prefix.js" goto :check_global_node
-"%RUNTIME_DIR%\node.exe" -e "const [maj,min]=process.versions.node.split('.').map(Number); process.exit((maj>22 || (maj===22 && min>=18))?0:1)" >nul 2>&1
+"%RUNTIME_DIR%\node.exe" -e "const [maj,min]=process.versions.node.split('.').map(Number); if(!(maj>22 || (maj===22 && min>=18))) process.exit(1); import('node:sqlite').then(()=>process.exit(0)).catch(()=>process.exit(1));" >nul 2>&1
 if not errorlevel 1 goto :use_bundled_node
 
 :check_global_node
@@ -26,7 +26,7 @@ if not defined NODE_EXE goto :download_node
 for /f "delims=" %%I in ('where npm.cmd 2^>nul') do if not defined NPM_CMD set "NPM_CMD=%%~fI"
 if not defined NPM_CMD goto :download_node
 
-"%NODE_EXE%" -e "const [maj,min]=process.versions.node.split('.').map(Number); process.exit((maj>22 || (maj===22 && min>=18))?0:1)" >nul 2>&1
+"%NODE_EXE%" -e "const [maj,min]=process.versions.node.split('.').map(Number); if(!(maj>22 || (maj===22 && min>=18))) process.exit(1); import('node:sqlite').then(()=>process.exit(0)).catch(()=>process.exit(1));" >nul 2>&1
 if errorlevel 1 goto :download_node
 
 call "%NPM_CMD%" --version >nul 2>&1

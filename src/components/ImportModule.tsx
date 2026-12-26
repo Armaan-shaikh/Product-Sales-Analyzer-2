@@ -33,6 +33,8 @@ import { apiJson, formatBytes, formatCurrency, formatNumber } from '../lib/forma
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
 
 interface DatabaseStatusResponse {
+  sqliteAvailable: boolean;
+  disabledReason: string | null;
   dbPath: string;
   fileSizeBytes: number;
   savedSalesFiles: number;
@@ -368,32 +370,52 @@ export function ImportModule({
       {dbStatus && (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-white border border-[#DDD9CE] rounded-xl px-5 py-4 flex items-start gap-3">
-            <div className="p-2 rounded-lg bg-[#F5FBF9] border border-[#0F766E]/25 text-[#0F766E] shrink-0">
+            <div
+              className={`p-2 rounded-lg border shrink-0 ${
+                dbStatus.sqliteAvailable
+                  ? 'bg-[#F5FBF9] border-[#0F766E]/25 text-[#0F766E]'
+                  : 'bg-[#FEF2F2] border-[#FCA5A5] text-[#B91C1C]'
+              }`}
+            >
               <HardDrive className="w-4 h-4" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                  Local SQLite Database Active
+                  {dbStatus.sqliteAvailable
+                    ? 'Local SQLite Database Active'
+                    : 'Local SQLite Database Inactive'}
                 </h3>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#E6F4F1] text-[#0F766E]">
-                  Auto-loads on restart
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                    dbStatus.sqliteAvailable
+                      ? 'bg-[#E6F4F1] text-[#0F766E]'
+                      : 'bg-[#FEF2F2] text-[#B91C1C]'
+                  }`}
+                >
+                  {dbStatus.sqliteAvailable ? 'Auto-loads on restart' : 'In-memory only'}
                 </span>
               </div>
-              <p className="text-xs text-[#5E5C56] mt-1">
-                Saved:{' '}
-                <strong className="text-[#1C1C1A]">
-                  {dbStatus.savedSalesFiles} sales file{dbStatus.savedSalesFiles === 1 ? '' : 's'}
-                </strong>{' '}
-                · Stock snapshot:{' '}
-                <strong className="text-[#1C1C1A]">
-                  {dbStatus.hasSavedStock ? 'Saved' : 'Not uploaded yet'}
-                </strong>{' '}
-                · DB Size:{' '}
-                <strong className="font-mono text-[#1C1C1A]">
-                  {formatBytes(dbStatus.fileSizeBytes)}
-                </strong>
-              </p>
+              {dbStatus.sqliteAvailable ? (
+                <p className="text-xs text-[#5E5C56] mt-1">
+                  Saved:{' '}
+                  <strong className="text-[#1C1C1A]">
+                    {dbStatus.savedSalesFiles} sales file{dbStatus.savedSalesFiles === 1 ? '' : 's'}
+                  </strong>{' '}
+                  · Stock snapshot:{' '}
+                  <strong className="text-[#1C1C1A]">
+                    {dbStatus.hasSavedStock ? 'Saved' : 'Not uploaded yet'}
+                  </strong>{' '}
+                  · DB Size:{' '}
+                  <strong className="font-mono text-[#1C1C1A]">
+                    {formatBytes(dbStatus.fileSizeBytes)}
+                  </strong>
+                </p>
+              ) : (
+                <p className="text-xs text-[#991B1B] mt-1">
+                  {dbStatus.disabledReason || 'Could not initialize SQLite database.'}
+                </p>
+              )}
               <p className="text-[11px] font-mono text-[#6B6860] mt-1 truncate" title={dbStatus.dbPath}>
                 {dbStatus.dbPath}
               </p>

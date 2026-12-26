@@ -1381,6 +1381,7 @@ async function startServer() {
     });
   }
 
+  await persistenceDb.init();
   const tHydrate = Date.now();
   const salesHydrated = analyticsStore.hydrateFromDatabase();
   const stockHydrated = stockStore.hydrateFromDatabase();

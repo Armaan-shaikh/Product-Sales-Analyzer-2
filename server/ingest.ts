@@ -15,6 +15,7 @@ import {
   parseOrderDate,
   parseOrderHour,
 } from './schema.ts';
+import { persistenceDb } from './persistenceDb.ts';
 import {
   analyticsStore,
   type BundleAgg,
@@ -1065,7 +1066,7 @@ class JobManager {
     preserveSourceFile: boolean,
   ) {
     const resolvedPath = path.resolve(sourceFilePath);
-    const salesInboxDir = path.resolve(process.cwd(), 'sales-inbox');
+    const salesInboxDir = persistenceDb.getSalesInboxDir();
     const inTempUploads = resolvedPath.startsWith(UPLOAD_DIR + path.sep);
     const inSalesInbox = preserveSourceFile && resolvedPath.startsWith(salesInboxDir + path.sep);
 

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync as SqliteDatabaseSync } from 'node:sqlite';
 import zlib from 'node:zlib';
 import type { DataIssueSample, StockSnapshotMeta, UploadedFileSummary } from '../src/types/pio.ts';
 import type { StockRecord, WideStockSnapshot } from './stockStore.ts';
@@ -20,6 +20,8 @@ import type {
 } from './store.ts';
 
 export interface DatabaseStatusInfo {
+  sqliteAvailable: boolean;
+  disabledReason: string | null;
   dbPath: string;
   fileSizeBytes: number;
   savedSalesFiles: number;
@@ -28,9 +30,12 @@ export interface DatabaseStatusInfo {
   salesInboxFiles: Array<{ fileName: string; fileSizeBytes: number }>;
 }
 
-const RUNTIME_DIR = path.resolve(process.cwd(), 'runtime');
+const APP_ROOT = process.env.PIO_DATA_DIR
+  ? path.resolve(process.env.PIO_DATA_DIR)
+  : path.resolve(import.meta.dirname, '..');
+const RUNTIME_DIR = path.join(APP_ROOT, 'runtime');
 const DB_PATH = path.join(RUNTIME_DIR, 'pio-analyser.db');
-const SALES_INBOX_DIR = path.resolve(process.cwd(), 'sales-inbox');
+const SALES_INBOX_DIR = path.join(APP_ROOT, 'sales-inbox');
 
 function ensureDirs(): void {
   fs.mkdirSync(RUNTIME_DIR, { recursive: true });
@@ -437,18 +442,61 @@ function deserializeWideStock(gzBuf: Buffer | Uint8Array): WideStockSnapshot {
 }
 
 class PersistenceDatabase {
-  private db: DatabaseSync | null = null;
+  private db: SqliteDatabaseSync | null = null;
+  private sqliteCtor: (new (location: string) => SqliteDatabaseSync) | null = null;
+  private initPromise: Promise<void> | null = null;
   private disabled = false;
+  private disabledReason: string | null = null;
 
-  private getDb(): DatabaseSync | null {
+  getSalesInboxDir(): string {
+    ensureDirs();
+    return SALES_INBOX_DIR;
+  }
+
+  async init(): Promise<void> {
+    if (this.sqliteCtor || this.disabled) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      try {
+        const mod = await import('node:sqlite');
+        if (!mod || typeof mod.DatabaseSync !== 'function') {
+          throw new Error('Built-in node:sqlite module did not expose DatabaseSync.');
+        }
+        this.sqliteCtor = mod.DatabaseSync;
+        this.getDb();
+      } catch (err) {
+        this.disabled = true;
+        const detail = err instanceof Error ? err.message : String(err);
+        this.disabledReason = `Built-in SQLite unavailable on Node ${process.version} (${detail}). Run Start PIO Analyser.bat (Node 24) to enable persistent storage.`;
+        console.warn(`[PIO DB] ${this.disabledReason}`);
+      }
+    })();
+
+    return this.initPromise;
+  }
+
+  private getDb(): SqliteDatabaseSync | null {
     if (this.disabled) return null;
     if (this.db) return this.db;
+    if (!this.sqliteCtor) {
+      return null;
+    }
     try {
       ensureDirs();
-      const db = new DatabaseSync(DB_PATH);
+      const db = new this.sqliteCtor(DB_PATH);
+      db.exec('PRAGMA busy_timeout = 5000;');
+      try {
+        db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+      } catch {
+        // Fallback for network/OneDrive-synced folders on Windows where WAL -shm mmap fails
+        try {
+          db.exec('PRAGMA journal_mode = DELETE;');
+        } catch {
+          // Ignore pragma fallback failure
+        }
+      }
       db.exec(`
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         PRAGMA temp_store = MEMORY;
 
         CREATE TABLE IF NOT EXISTS sales_slices (
@@ -488,6 +536,7 @@ class PersistenceDatabase {
       return db;
     } catch (err) {
       this.disabled = true;
+      this.disabledReason = err instanceof Error ? err.message : String(err);
       console.error('[PIO DB] Failed to initialize SQLite persistence:', err);
       return null;
     }
@@ -792,6 +841,8 @@ class PersistenceDatabase {
     }));
 
     return {
+      sqliteAvailable: !this.disabled && db !== null,
+      disabledReason: this.disabledReason,
       dbPath: DB_PATH,
       fileSizeBytes,
       savedSalesFiles,
