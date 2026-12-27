@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -79,6 +79,7 @@ export function ProductComparisonModule({
   const [pickerSearch, setPickerSearch] = useState('');
   const [data, setData] = useState<ProductComparisonResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const lastAutoSubKeyRef = useRef<string>('');
 
   const regionKey = Array.isArray(region) ? region.join('\x1e') : region;
   const storeKey = Array.isArray(store) ? store.join('\x1e') : store;
@@ -137,6 +138,7 @@ export function ProductComparisonModule({
 
   useEffect(() => {
     let cancelled = false;
+    const hasNarrowFilter = subCategories.length > 0 || divisions.length > 0;
     const timer = window.setTimeout(() => {
       const qs = buildScopeQuery(region, store, {
         startDate,
@@ -146,7 +148,7 @@ export function ProductComparisonModule({
         division: divisions,
         includeIgnored,
         search: pickerSearch,
-        limit: 60,
+        limit: hasNarrowFilter ? 1000 : 120,
         sortBy: 'revenue',
       });
       apiJson<{ items: ProductListItem[] }>(`/api/products${qs}`).then((res) => {
@@ -166,7 +168,16 @@ export function ProductComparisonModule({
           return next;
         });
         if (!pickerSearch.trim()) {
-          setSelectedIds((prev) => (prev.length > 0 ? prev : res.items.slice(0, 4).map((p) => p.productId)));
+          if (subCategories.length > 0) {
+            const subScopeKey = `${catKey}||${subKey}||${divKey}||${regionKey}||${storeKey}||${startDate}||${endDate}||${includeIgnored}`;
+            if (mode === 'products' && lastAutoSubKeyRef.current !== subScopeKey && res.items.length > 0) {
+              lastAutoSubKeyRef.current = subScopeKey;
+              setSelectedIds(res.items.map((p) => p.productId));
+            }
+          } else {
+            lastAutoSubKeyRef.current = '';
+            setSelectedIds((prev) => (prev.length > 0 ? prev : res.items.slice(0, 4).map((p) => p.productId)));
+          }
         }
       });
     }, pickerSearch ? 180 : 0);
@@ -175,7 +186,7 @@ export function ProductComparisonModule({
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regionKey, storeKey, startDate, endDate, catKey, subKey, divKey, includeIgnored, pickerSearch]);
+  }, [regionKey, storeKey, startDate, endDate, catKey, subKey, divKey, includeIgnored, pickerSearch, mode]);
 
   const effectiveRegion = mode === 'locations' ? (locationRegions.length > 0 ? locationRegions : 'ALL') : region;
   const globalRegKey = toMultiList(region).sort().join('\x1e');
@@ -185,22 +196,31 @@ export function ProductComparisonModule({
   const effectiveDimension =
     mode === 'locations' && locationRegions.length > 0 ? 'store' : locationDimension;
 
+  const selectedIdsKey = selectedIds.join('\x1e');
+
   useEffect(() => {
     if (selectedIds.length === 0) return;
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(effectiveRegion, effectiveStore, {
-      startDate,
-      endDate,
+    const payload = {
       mode,
       locationDimension: effectiveDimension,
-      category: categories,
-      subCategory: subCategories,
-      division: divisions,
+      region: effectiveRegion,
+      store: effectiveStore,
+      startDate,
+      endDate,
+      // Keep cross-category manual selections intact in products mode
+      category: mode === 'locations' ? categories : undefined,
+      subCategory: mode === 'locations' ? subCategories : undefined,
+      division: mode === 'locations' ? divisions : undefined,
       includeIgnored,
-      productIds: (mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).join(','),
-    });
-    apiJson<ProductComparisonResponse>(`/api/analytics/comparison${qs}`)
+      productIds: mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds,
+    };
+    apiJson<ProductComparisonResponse>('/api/analytics/comparison', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -211,7 +231,7 @@ export function ProductComparisonModule({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveRegion, effectiveStore, locRegKey, startDate, endDate, mode, effectiveDimension, catKey, subKey, divKey, includeIgnored, selectedIds]);
+  }, [effectiveRegion, effectiveStore, locRegKey, startDate, endDate, mode, effectiveDimension, includeIgnored, selectedIdsKey]);
 
   const toggleProduct = (productId: string) => {
     if (mode === 'locations') {
@@ -222,7 +242,6 @@ export function ProductComparisonModule({
       if (prev.includes(productId)) {
         return prev.length > 1 ? prev.filter((id) => id !== productId) : prev;
       }
-      if (prev.length >= 6) return prev;
       return [...prev, productId];
     });
   };
@@ -251,7 +270,35 @@ export function ProductComparisonModule({
     };
   }, [selectedIds, selectedNames]);
 
-  const filteredCatalog = catalog.slice(0, 40);
+  const filteredCatalog = catalog;
+
+  const allCatalogSelected = useMemo(
+    () =>
+      filteredCatalog.length > 0 &&
+      filteredCatalog.every((p) => selectedIds.includes(p.productId)),
+    [filteredCatalog, selectedIds],
+  );
+
+  const exportComparisonExtraParams = useMemo(() => {
+    const useScopeAll =
+      subCategories.length > 0 &&
+      !pickerSearch.trim() &&
+      selectedIds.length > 120 &&
+      allCatalogSelected;
+    if (useScopeAll) {
+      return {
+        category: categories,
+        subCategory: subCategories,
+        division: divisions,
+        includeIgnored,
+        selectAll: true,
+      };
+    }
+    return {
+      productIds: selectedIds.slice(0, 200).join(','),
+      includeIgnored,
+    };
+  }, [subCategories, pickerSearch, selectedIds, allCatalogSelected, categories, divisions, includeIgnored]);
 
   return (
     <div className="space-y-6">
@@ -378,41 +425,80 @@ export function ProductComparisonModule({
             />
           </div>
           <span className="text-[11px] text-[#5E5C56]">
-            Pick from one sub-category/division or switch filters to compare across different categories.
+            Selecting a sub-category automatically compares all of its products — or add any products across categories.
           </span>
         </div>
 
         {/* Selected Product Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[#5E5C56] mr-1">
-            {mode === 'products' ? 'Selected (max 6):' : 'Chosen product:'}
-          </span>
-          {(mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).map((id) => {
-            const p = catalog.find((c) => c.productId === id) || selectedNames[id];
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => toggleProduct(id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#EFECE5] border border-[#C6C1B5] text-[#1C1C1A] hover:bg-[#E4E0D5] cursor-pointer"
-              >
-                <span>{p?.name || id}</span>
-                {p?.category && (
-                  <span className="text-[10px] text-[#5E5C56]">({p.category})</span>
-                )}
-                {mode === 'products' && selectedIds.length > 1 && <X className="w-3 h-3" />}
-              </button>
-            );
-          })}
-          {mode === 'products' && selectedScopeSummary.label && (
-            <span
-              className={`ml-auto text-[11px] font-semibold px-2.5 py-1 rounded-full ${
-                selectedScopeSummary.crossCategory ? 'perf-badge-avg' : 'perf-badge-good'
-              }`}
-            >
-              {selectedScopeSummary.label}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#5E5C56]">
+              {mode === 'products'
+                ? `Selected (${selectedIds.length}):`
+                : 'Chosen product:'}
             </span>
-          )}
+            <div className="flex flex-wrap items-center gap-2">
+              {mode === 'products' && filteredCatalog.length > 0 && !allCatalogSelected && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds((prev) => {
+                      const set = new Set(prev);
+                      for (const p of filteredCatalog) set.add(p.productId);
+                      return Array.from(set);
+                    })
+                  }
+                  className="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-[#F0FDF4] border border-[#86EFAC] text-[#15803D] hover:bg-[#DCFCE7] cursor-pointer"
+                >
+                  Select all shown ({filteredCatalog.length})
+                </button>
+              )}
+              {mode === 'products' && selectedIds.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds(
+                      (filteredCatalog.length > 0 ? filteredCatalog : catalog)
+                        .slice(0, 4)
+                        .map((p) => p.productId),
+                    )
+                  }
+                  className="text-[11px] font-medium px-2.5 py-1 rounded-md bg-[#FAF9F5] border border-[#C6C1B5] text-[#5E5C56] hover:text-[#1C1C1A] cursor-pointer"
+                >
+                  Keep top 4
+                </button>
+              )}
+              {mode === 'products' && selectedScopeSummary.label && (
+                <span
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+                    selectedScopeSummary.crossCategory ? 'perf-badge-avg' : 'perf-badge-good'
+                  }`}
+                >
+                  {selectedScopeSummary.label}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 max-h-32 overflow-y-auto pr-1">
+            {(mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).map((id) => {
+              const p = catalog.find((c) => c.productId === id) || selectedNames[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleProduct(id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#EFECE5] border border-[#C6C1B5] text-[#1C1C1A] hover:bg-[#E4E0D5] cursor-pointer"
+                >
+                  <span>{p?.name || id}</span>
+                  {p?.category && (
+                    <span className="text-[10px] text-[#5E5C56]">({p.category})</span>
+                  )}
+                  {mode === 'products' && selectedIds.length > 1 && <X className="w-3 h-3" />}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Quick Add Picker */}
@@ -427,7 +513,7 @@ export function ProductComparisonModule({
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
             />
           </div>
-          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
             {filteredCatalog.length === 0 ? (
               <span className="text-xs text-[#5E5C56]">No products match your current category/division filter.</span>
             ) : (
@@ -471,98 +557,124 @@ export function ProductComparisonModule({
         <div className="h-80 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />
       ) : mode === 'products' ? (
         <>
-          <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Sales Comparison Across Selected Products
-              </h3>
-              <ExportXlsxButton
-                list="comparison-products"
-                region={region}
-                store={store}
-                startDate={startDate}
-                endDate={endDate}
-                label="Download Graph"
-                extraParams={{ productIds: selectedIds.join(','), includeIgnored }}
-              />
-            </div>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.products} margin={{ top: 8, right: 16, left: 0, bottom: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" />
-                  <XAxis
-                    dataKey="name"
-                    tick={{ fontSize: 11, fill: '#1C1C1A' }}
-                    stroke="#DDD9CE"
-                    interval={0}
-                  />
-                  <YAxis
-                    tickFormatter={(v) => formatCurrency(Number(v), currencySymbol)}
-                    tick={{ fontSize: 11, fill: '#5E5C56' }}
-                    stroke="#DDD9CE"
-                    width={76}
-                  />
-                  <Tooltip
-                    formatter={(val: unknown) => [
-                      formatCurrencyExact(Number(val), currencySymbol),
-                      'Sales Value',
-                    ]}
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#DDD9CE',
-                      borderRadius: 8,
-                      fontSize: 12,
-                    }}
-                  />
-                  <Bar dataKey="revenue" radius={[6, 6, 0, 0]} barSize={38}>
-                    {data.products.map((entry) => {
-                      const avgRev = data.products.reduce((s, p) => s + p.revenue, 0) / Math.max(1, data.products.length);
-                      const tier = classifyAgainstAvg(entry.revenue, avgRev);
-                      return <Cell key={entry.productId} fill={PERF_HEX[tier].solid} />;
-                    })}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+          {(() => {
+            const chartCount = data.products.length;
+            const avgRev =
+              data.products.reduce((s, p) => s + p.revenue, 0) / Math.max(1, chartCount);
+            const needsScroll = chartCount > 10;
+            const angleLabels = chartCount > 5;
+            return (
+              <>
+                <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                      Sales Comparison Across Selected Products ({chartCount})
+                    </h3>
+                    <ExportXlsxButton
+                      list="comparison-products"
+                      region={region}
+                      store={store}
+                      startDate={startDate}
+                      endDate={endDate}
+                      label="Download Graph"
+                      extraParams={exportComparisonExtraParams}
+                    />
+                  </div>
+                  <div className="overflow-x-auto pb-2">
+                    <div
+                      style={{
+                        height: angleLabels ? 310 : 256,
+                        minWidth: needsScroll ? `${chartCount * 58}px` : '100%',
+                      }}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={data.products}
+                          margin={{ top: 8, right: 16, left: 0, bottom: angleLabels ? 34 : 16 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" />
+                          <XAxis
+                            dataKey="name"
+                            tick={{ fontSize: 11, fill: '#1C1C1A' }}
+                            stroke="#DDD9CE"
+                            interval={0}
+                            angle={angleLabels ? -32 : 0}
+                            textAnchor={angleLabels ? 'end' : 'middle'}
+                            height={angleLabels ? 74 : 32}
+                            tickFormatter={(v: string) =>
+                              angleLabels && v.length > 16 ? `${v.slice(0, 15)}…` : v
+                            }
+                          />
+                          <YAxis
+                            tickFormatter={(v) => formatCurrency(Number(v), currencySymbol)}
+                            tick={{ fontSize: 11, fill: '#5E5C56' }}
+                            stroke="#DDD9CE"
+                            width={76}
+                          />
+                          <Tooltip
+                            formatter={(val: unknown) => [
+                              formatCurrencyExact(Number(val), currencySymbol),
+                              'Sales Value',
+                            ]}
+                            contentStyle={{
+                              backgroundColor: '#FFFFFF',
+                              borderColor: '#DDD9CE',
+                              borderRadius: 8,
+                              fontSize: 12,
+                            }}
+                          />
+                          <Bar
+                            dataKey="revenue"
+                            radius={[6, 6, 0, 0]}
+                            barSize={chartCount > 12 ? 28 : 38}
+                          >
+                            {data.products.map((entry) => {
+                              const tier = classifyAgainstAvg(entry.revenue, avgRev);
+                              return <Cell key={entry.productId} fill={PERF_HEX[tier].solid} />;
+                            })}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                </div>
 
-          <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Side-by-Side Comparison Table
-              </h3>
-              <ExportXlsxButton
-                list="comparison-products"
-                region={region}
-                store={store}
-                startDate={startDate}
-                endDate={endDate}
-                label="Download List"
-                extraParams={{ productIds: selectedIds.join(','), includeIgnored }}
-              />
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
-                    <th className="py-2.5 px-4">Product</th>
-                    <th className="py-2.5 px-3">Unit / Size</th>
-                    <th className="py-2.5 px-3 text-right">Value</th>
-                    <th className="py-2.5 px-3 text-right">Quantity</th>
-                    <th className="py-2.5 px-3 text-right">Avg Price / Unit</th>
-                    <th className="py-2.5 px-3 text-right">% of Bills</th>
-                    <th className="py-2.5 px-3 text-right">Discount %</th>
-                    <th className="py-2.5 px-3 text-right">Void %</th>
-                    <th className="py-2.5 px-4 text-right">Sales / Store</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EFECE5]">
-                  {data.products.map((p) => {
-                    const avgRev = data.products.reduce((s, x) => s + x.revenue, 0) / Math.max(1, data.products.length);
-                    const revTier = classifyAgainstAvg(p.revenue, avgRev);
-                    const discTier = classifyDiscount(p.discountRatePct);
-                    const voidTier = classifyVoid(p.voidRatePct);
-                    return (
+                <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
+                    <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                      Side-by-Side Comparison Table ({chartCount})
+                    </h3>
+                    <ExportXlsxButton
+                      list="comparison-products"
+                      region={region}
+                      store={store}
+                      startDate={startDate}
+                      endDate={endDate}
+                      label="Download List"
+                      extraParams={exportComparisonExtraParams}
+                    />
+                  </div>
+                  <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead className="sticky top-0 z-10">
+                        <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
+                          <th className="py-2.5 px-4">Product</th>
+                          <th className="py-2.5 px-3">Unit / Size</th>
+                          <th className="py-2.5 px-3 text-right">Value</th>
+                          <th className="py-2.5 px-3 text-right">Quantity</th>
+                          <th className="py-2.5 px-3 text-right">Avg Price / Unit</th>
+                          <th className="py-2.5 px-3 text-right">% of Bills</th>
+                          <th className="py-2.5 px-3 text-right">Discount %</th>
+                          <th className="py-2.5 px-3 text-right">Void %</th>
+                          <th className="py-2.5 px-4 text-right">Sales / Store</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFECE5]">
+                        {data.products.map((p) => {
+                          const revTier = classifyAgainstAvg(p.revenue, avgRev);
+                          const discTier = classifyDiscount(p.discountRatePct);
+                          const voidTier = classifyVoid(p.voidRatePct);
+                          return (
                       <tr key={p.productId} className={PERF_CLASSES[revTier].row}>
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-1.5">
@@ -604,13 +716,16 @@ export function ProductComparisonModule({
                         <td className={`py-3 px-4 text-right font-mono tabular-nums font-semibold ${PERF_CLASSES[revTier].text}`}>
                           {formatCurrency(p.revenuePerStore, currencySymbol)}
                         </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                        </tr>
+                      );
+                    })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </>
       ) : (
         <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">

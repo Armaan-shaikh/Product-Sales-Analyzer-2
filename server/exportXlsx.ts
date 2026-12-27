@@ -30,6 +30,7 @@ export interface ListExportParams {
   forecastDays?: number;
   productId?: string;
   productIds?: string[];
+  selectAll?: boolean;
   mode?: 'products' | 'locations';
   locationDimension?: 'region' | 'store';
   topN?: number;
@@ -927,9 +928,14 @@ export async function buildListWorkbookBuffer(
       const comp = analyticsStore.getComparison({
         mode: 'products',
         productIds: params.productIds || [],
+        selectAll: params.selectAll,
         locationDimension: 'region',
         region: params.region,
         store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
+        division: params.division,
+        includeIgnored: params.includeIgnored,
         startDate: params.startDate,
         endDate: params.endDate,
       });

@@ -894,8 +894,7 @@ async function startServer() {
     const productIds = rawIds
       .split(',')
       .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 6);
+      .filter(Boolean);
 
     try {
       const { buffer, fileName } = await buildListWorkbookBuffer({
@@ -918,6 +917,7 @@ async function startServer() {
         forecastDays: qNum(req.query.forecastDays, 30, 1, 365),
         productId: qStr(req.query.productId),
         productIds,
+        selectAll: qBool(req.query.selectAll),
         mode,
         locationDimension,
         topN: qNum(req.query.topN, 25, 10, 100),
@@ -1255,13 +1255,13 @@ async function startServer() {
     const productIds = rawIds
       .split(',')
       .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 6);
+      .filter(Boolean);
 
     res.json(
       analyticsStore.getComparison({
         mode,
         productIds,
+        selectAll: qBool(req.query.selectAll),
         locationDimension,
         region: qMulti(req.query.region),
         store: qMulti(req.query.store),
@@ -1271,6 +1271,41 @@ async function startServer() {
         includeIgnored: qBool(req.query.includeIgnored),
         startDate: qDate(req.query.startDate),
         endDate: qDate(req.query.endDate),
+      }),
+    );
+  });
+
+  app.post('/api/analytics/comparison', (req, res) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const mode = body.mode === 'locations' ? 'locations' : 'products';
+    const locationDimension = body.locationDimension === 'store' ? 'store' : 'region';
+    const productIds = Array.isArray(body.productIds)
+      ? body.productIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+
+    const asMulti = (v: unknown): string | string[] | undefined => {
+      if (Array.isArray(v)) {
+        const cleaned = v.map((x) => String(x).trim()).filter(Boolean);
+        return cleaned.length > 0 ? cleaned : undefined;
+      }
+      if (typeof v === 'string' && v.trim()) return v.trim();
+      return undefined;
+    };
+
+    res.json(
+      analyticsStore.getComparison({
+        mode,
+        productIds,
+        selectAll: body.selectAll === true,
+        locationDimension,
+        region: asMulti(body.region),
+        store: asMulti(body.store),
+        category: asMulti(body.category),
+        subCategory: asMulti(body.subCategory),
+        division: asMulti(body.division),
+        includeIgnored: body.includeIgnored === true,
+        startDate: typeof body.startDate === 'string' ? body.startDate : undefined,
+        endDate: typeof body.endDate === 'string' ? body.endDate : undefined,
       }),
     );
   });

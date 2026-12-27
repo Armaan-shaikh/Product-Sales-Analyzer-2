@@ -1695,6 +1695,7 @@ class AnalyticsStore {
   getComparison(params: {
     mode: 'products' | 'locations';
     productIds: string[];
+    selectAll?: boolean;
     locationDimension?: 'region' | 'store';
     region?: string | string[];
     store?: string | string[];
@@ -1716,10 +1717,16 @@ class AnalyticsStore {
       endDate: params.endDate,
     });
     const { items, totalOrders } = this.getMergedProducts(norm);
-    const selectedIds = params.productIds.length > 0 ? params.productIds : items.slice(0, 4).map((p) => p.productId);
+    const selectedIds =
+      params.productIds.length > 0
+        ? params.productIds
+        : params.selectAll
+          ? items.map((p) => p.productId)
+          : items.slice(0, 4).map((p) => p.productId);
 
+    const itemById = new Map(items.map((p) => [p.productId, p]));
     const selected = selectedIds
-      .map((id) => items.find((p) => p.productId === id))
+      .map((id) => itemById.get(id))
       .filter((p): p is ProductListItem => Boolean(p));
 
     const products = selected.map((p) => {
