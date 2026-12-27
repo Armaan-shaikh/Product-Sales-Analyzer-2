@@ -326,7 +326,7 @@
 
 :root[data-theme="glass"] .bg-white,
 :root[data-theme="glass"] .bg-\[\#FAF9F5\],
-:root[data-theme="glass"] .bg-\[\#F6F5F0\],
+:root[data-theme="glass"] .bg-\[\#F6F5F0\]:not(.app-shell),
 :root[data-theme="glass"] aside,
 :root[data-theme="glass"] header {
   backdrop-filter: var(--app-blur) var(--app-backdrop-saturate);
@@ -1105,4 +1105,158 @@
   background: rgba(22, 163, 74, 0.24);
   color: #4ade80;
 }
+
+/* India Anchor Dots & Outer Callout Diagram */
+.pio-map-anchor-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.pio-map-anchor-ring {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  opacity: 0.28;
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+.pio-map-anchor-dot {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.pio-map-anchor-wrap:hover .pio-map-anchor-dot,
+.pio-map-anchor-wrap.is-hovered .pio-map-anchor-dot {
+  transform: scale(1.32);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.pio-map-anchor-wrap:hover .pio-map-anchor-ring,
+.pio-map-anchor-wrap.is-hovered .pio-map-anchor-ring {
+  transform: scale(1.42);
+  opacity: 0.45;
+}
+
+.pio-map-anchor-wrap.pio-tier-good .pio-map-anchor-dot,
+.pio-map-anchor-wrap.pio-tier-good .pio-map-anchor-ring {
+  background: #16a34a;
+}
+
+.pio-map-anchor-wrap.pio-tier-avg .pio-map-anchor-dot,
+.pio-map-anchor-wrap.pio-tier-avg .pio-map-anchor-ring {
+  background: #ca8a04;
+}
+
+.pio-map-anchor-wrap.pio-tier-bad .pio-map-anchor-dot,
+.pio-map-anchor-wrap.pio-tier-bad .pio-map-anchor-ring {
+  background: #dc2626;
+}
+
+.pio-map-mini-tag {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #1c1c1a;
+  border: 1px solid rgba(28, 28, 26, 0.16);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+  pointer-events: none;
+}
+
+.pio-map-mini-tag.is-left {
+  left: auto;
+  right: 14px;
+}
+
+:root[data-theme="dark"] .pio-map-mini-tag {
+  background: rgba(18, 18, 18, 0.94);
+  color: #f5f5f5;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.pio-callout-card {
+  position: absolute;
+  width: 204px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1.5px solid #d4d0c5;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+  padding: 9px 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+  backdrop-filter: blur(8px);
+  font-family: var(--font-sans);
+  text-align: left;
+}
+
+.pio-callout-card:hover,
+.pio-callout-card.is-hovered {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.2), 0 3px 10px rgba(0, 0, 0, 0.1);
+  z-index: 440 !important;
+}
+
+.pio-callout-card.pio-tier-good {
+  border-color: #16a34a;
+  border-left-width: 4px;
+}
+
+.pio-callout-card.pio-tier-avg {
+  border-color: #ca8a04;
+  border-left-width: 4px;
+}
+
+.pio-callout-card.pio-tier-bad {
+  border-color: #dc2626;
+  border-left-width: 4px;
+}
+
+.pio-callout-card.is-side-left.pio-tier-good {
+  border-left-width: 1.5px;
+  border-right-width: 4px;
+}
+
+.pio-callout-card.is-side-left.pio-tier-avg {
+  border-left-width: 1.5px;
+  border-right-width: 4px;
+}
+
+.pio-callout-card.is-side-left.pio-tier-bad {
+  border-left-width: 1.5px;
+  border-right-width: 4px;
+}
+
+:root[data-theme="dark"] .pio-callout-card {
+  background: rgba(18, 18, 18, 0.96);
+  color: #f5f5f5;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+}
+
+:root[data-theme="dark"] .pio-callout-card .pio-callout-title {
+  color: #f5f5f5;
+}
+
+:root[data-theme="dark"] .pio-callout-card .pio-callout-meta {
+  color: #a3a3a3;
+}
+
 

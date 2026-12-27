@@ -3,12 +3,14 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Compass,
   Download,
   Layers,
   MapPin,
   Maximize2,
+  Minimize2,
   Navigation,
   RefreshCw,
   Search,
@@ -47,6 +49,25 @@ type ViewMode = 'auto' | 'regions' | 'stores';
 type TileStyle = 'clean' | 'street';
 
 const STORE_ZOOM_THRESHOLD = 9;
+const INDIA_BOUNDS: L.LatLngBoundsExpression = [
+  [6.8, 68.0],
+  [35.6, 97.4],
+];
+const CALLOUT_CARD_WIDTH = 204;
+
+interface RegionCalloutLayout {
+  region: MapRegionPoint;
+  tier: 'good' | 'avg' | 'bad';
+  side: 'left' | 'right';
+  anchorX: number;
+  anchorY: number;
+  cardX: number;
+  cardY: number;
+  cardHeight: number;
+  edgeX: number;
+  edgeY: number;
+  elbowX: number;
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -63,6 +84,44 @@ function compactMoney(value: number, currencySymbol: string): string {
   if (abs >= 1e5) return `${currencySymbol}${(value / 1e5).toFixed(1)}L`;
   if (abs >= 1e3) return `${currencySymbol}${(value / 1e3).toFixed(1)}k`;
   return formatCurrency(value, currencySymbol);
+}
+
+function tierColorHex(tier: 'good' | 'avg' | 'bad', isDark: boolean): string {
+  if (tier === 'good') return isDark ? '#4ade80' : '#16a34a';
+  if (tier === 'avg') return isDark ? '#facc15' : '#ca8a04';
+  return isDark ? '#f87171' : '#dc2626';
+}
+
+function distributeVerticalSlots(
+  items: Array<{ desiredY: number; height: number }>,
+  minY: number,
+  maxY: number,
+  gap: number,
+): number[] {
+  if (items.length === 0) return [];
+  const positions = items.map((it) => it.desiredY - it.height / 2);
+
+  // Forward pass: prevent overlap top -> bottom
+  for (let i = 0; i < positions.length; i++) {
+    if (positions[i] < minY) positions[i] = minY;
+    if (i > 0) {
+      const minAllowed = positions[i - 1] + items[i - 1].height + gap;
+      if (positions[i] < minAllowed) positions[i] = minAllowed;
+    }
+  }
+
+  // Backward pass: clamp bottom and push back up cleanly
+  const lastIdx = positions.length - 1;
+  const maxLast = maxY - items[lastIdx].height;
+  if (positions[lastIdx] > maxLast) {
+    positions[lastIdx] = Math.max(minY, maxLast);
+  }
+  for (let i = lastIdx - 1; i >= 0; i--) {
+    const maxAllowed = positions[i + 1] - items[i].height - gap;
+    if (positions[i] > maxAllowed) positions[i] = Math.max(minY, maxAllowed);
+  }
+
+  return positions;
 }
 
 export function ViewOnMapModule({
@@ -90,6 +149,13 @@ export function ViewOnMapModule({
   const [currentZoom, setCurrentZoom] = useState<number>(5);
   const [tableSearch, setTableSearch] = useState('');
   const [showUnmatchedPanel, setShowUnmatchedPanel] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
+  const [projectionTick, setProjectionTick] = useState(0);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
 
   const [data, setData] = useState<MapAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -100,11 +166,16 @@ export function ViewOnMapModule({
   const [clearing, setClearing] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mapWrapperRef = useRef<HTMLDivElement | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const anchorMarkerMapRef = useRef<Map<string, L.Marker>>(new Map());
   const hasAutoFittedRef = useRef(false);
+  const pendingFocusRegionRef = useRef<string | null>(null);
+  const pendingFocusStoreRef = useRef<MapStorePoint | null>(null);
+  const rafProjectionRef = useRef<number | null>(null);
 
   const regionKey = multiCacheKey(toMultiList(region));
   const storeList = useMemo(() => toMultiList(store), [store]);
@@ -165,9 +236,44 @@ export function ViewOnMapModule({
     [data?.regions],
   );
 
+  const fitIndiaView = useCallback(
+    (animate = true) => {
+      const map = mapRef.current;
+      if (!map) return;
+      const size = map.getSize();
+      const hasOuterMargins = isMaximized && size.x >= 780;
+      const padLeft = hasOuterMargins ? Math.min(270, Math.round(size.x * 0.2)) : 24;
+      const padRight = hasOuterMargins ? Math.min(270, Math.round(size.x * 0.2)) : 24;
+      const padTop = hasOuterMargins ? 84 : 28;
+      const padBottom = hasOuterMargins ? 64 : 28;
+
+      if (animate) {
+        map.flyToBounds(INDIA_BOUNDS, {
+          paddingTopLeft: [padLeft, padTop],
+          paddingBottomRight: [padRight, padBottom],
+          maxZoom: hasOuterMargins ? 6 : 5,
+          duration: 0.55,
+        });
+      } else {
+        map.fitBounds(INDIA_BOUNDS, {
+          paddingTopLeft: [padLeft, padTop],
+          paddingBottomRight: [padRight, padBottom],
+          maxZoom: hasOuterMargins ? 6 : 5,
+          animate: false,
+        });
+      }
+    },
+    [isMaximized],
+  );
+
   const fitAllVisible = useCallback(() => {
     const map = mapRef.current;
-    if (!map || mappedStores.length === 0) return;
+    if (!map) return;
+    if (effectiveLevel === 'regions') {
+      fitIndiaView(true);
+      return;
+    }
+    if (mappedStores.length === 0) return;
     if (mappedStores.length === 1) {
       const s = mappedStores[0];
       map.setView([s.latitude!, s.longitude!], 13, { animate: true });
@@ -175,19 +281,20 @@ export function ViewOnMapModule({
     }
     const bounds = L.latLngBounds(mappedStores.map((s) => [s.latitude!, s.longitude!] as [number, number]));
     map.fitBounds(bounds, { padding: [52, 52], maxZoom: 14, animate: true });
-  }, [mappedStores]);
+  }, [mappedStores, effectiveLevel, fitIndiaView]);
 
-  const focusRegion = useCallback(
+  const applyFocusRegion = useCallback(
     (regionName: string) => {
       const map = mapRef.current;
       if (!map) return;
       const inRegion = mappedStores.filter((s) => s.region === regionName);
       if (inRegion.length === 0) return;
+      setHoveredRegion(null);
       if (inRegion.length === 1) {
-        map.flyTo([inRegion[0].latitude!, inRegion[0].longitude!], 13, { duration: 0.7 });
+        map.flyTo([inRegion[0].latitude!, inRegion[0].longitude!], 13, { duration: 0.65 });
       } else {
         const bounds = L.latLngBounds(inRegion.map((s) => [s.latitude!, s.longitude!] as [number, number]));
-        map.flyToBounds(bounds, { padding: [64, 64], maxZoom: 14, duration: 0.7 });
+        map.flyToBounds(bounds, { padding: [64, 64], maxZoom: 14, duration: 0.65 });
       }
       if (viewMode === 'regions') {
         setViewMode('auto');
@@ -196,12 +303,86 @@ export function ViewOnMapModule({
     [mappedStores, viewMode],
   );
 
-  const focusStore = useCallback((st: MapStorePoint) => {
-    const map = mapRef.current;
-    if (!map || st.latitude === null || st.longitude === null) return;
-    if (viewMode === 'regions') setViewMode('stores');
-    map.flyTo([st.latitude, st.longitude], Math.max(map.getZoom(), 14), { duration: 0.7 });
-  }, [viewMode]);
+  const focusRegion = useCallback(
+    (regionName: string, autoMaximize = false) => {
+      if (autoMaximize && !isMaximized) {
+        pendingFocusRegionRef.current = regionName;
+        setIsMaximized(true);
+        return;
+      }
+      applyFocusRegion(regionName);
+    },
+    [isMaximized, applyFocusRegion],
+  );
+
+  const applyFocusStore = useCallback(
+    (st: MapStorePoint) => {
+      const map = mapRef.current;
+      if (!map || st.latitude === null || st.longitude === null) return;
+      if (viewMode === 'regions') setViewMode('stores');
+      map.flyTo([st.latitude, st.longitude], Math.max(map.getZoom(), 14), { duration: 0.65 });
+    },
+    [viewMode],
+  );
+
+  const focusStore = useCallback(
+    (st: MapStorePoint, autoMaximize = false) => {
+      if (autoMaximize && !isMaximized) {
+        pendingFocusStoreRef.current = st;
+        setIsMaximized(true);
+        return;
+      }
+      applyFocusStore(st);
+    },
+    [isMaximized, applyFocusStore],
+  );
+
+  const handleBackToIndia = useCallback(() => {
+    setHoveredRegion(null);
+    setViewMode('regions');
+    window.setTimeout(() => {
+      fitIndiaView(true);
+    }, 30);
+  }, [fitIndiaView]);
+
+  // Escape key exits maximized view & locks background page scroll while maximized
+  useEffect(() => {
+    if (!isMaximized) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMaximized(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isMaximized]);
+
+  // Track container dimensions cleanly for responsive outer callout cards
+  useEffect(() => {
+    const el = mapContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      setContainerSize({ width: Math.round(rect.width), height: Math.round(rect.height) });
+      setProjectionTick((t) => t + 1);
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [data?.hasLocations, isMaximized]);
+
+  // Schedule smooth callout re-projection during map moves/zooms
+  const scheduleProjection = useCallback(() => {
+    if (rafProjectionRef.current !== null) return;
+    rafProjectionRef.current = window.requestAnimationFrame(() => {
+      rafProjectionRef.current = null;
+      setProjectionTick((t) => t + 1);
+    });
+  }, []);
 
   // Initialize Leaflet map once container mounts
   useEffect(() => {
@@ -209,13 +390,21 @@ export function ViewOnMapModule({
     if (!el || mapRef.current) return;
 
     const map = L.map(el, {
-      center: [20.5937, 78.9629], // India default center
-      zoom: 5,
+      center: [21.5, 79.0],
+      zoom: 4,
       minZoom: 2,
       maxZoom: 19,
-      zoomControl: true,
-      scrollWheelZoom: true,
+      zoomControl: false,
+      scrollWheelZoom: false,
+      dragging: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      keyboard: false,
+      touchZoom: false,
     });
+
+    const zoomCtrl = L.control.zoom({ position: 'topleft' });
+    (map as L.Map & { _pioZoomCtrl?: L.Control.Zoom })._pioZoomCtrl = zoomCtrl;
 
     const markersLayer = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -223,23 +412,85 @@ export function ViewOnMapModule({
 
     map.on('zoomend', () => {
       setCurrentZoom(map.getZoom());
+      scheduleProjection();
     });
+    map.on('move', scheduleProjection);
+    map.on('zoom', scheduleProjection);
+    map.on('resize', scheduleProjection);
     setCurrentZoom(map.getZoom());
 
-    // Keep tiles sized properly when layout finishes
     const resizeTimer = window.setTimeout(() => {
       map.invalidateSize();
-    }, 150);
+      scheduleProjection();
+    }, 120);
 
     return () => {
       window.clearTimeout(resizeTimer);
+      if (rafProjectionRef.current !== null) {
+        window.cancelAnimationFrame(rafProjectionRef.current);
+        rafProjectionRef.current = null;
+      }
       map.remove();
       mapRef.current = null;
       tileGroupRef.current = null;
       markersLayerRef.current = null;
+      anchorMarkerMapRef.current.clear();
       hasAutoFittedRef.current = false;
     };
-  }, [data?.hasLocations]);
+  }, [data?.hasLocations, scheduleProjection]);
+
+  // Toggle interaction controls & re-frame when entering/leaving Maximized full-screen mode
+  useEffect(() => {
+    const map = mapRef.current as (L.Map & { _pioZoomCtrl?: L.Control.Zoom }) | null;
+    if (!map) return;
+
+    if (isMaximized) {
+      map.dragging.enable();
+      map.scrollWheelZoom.enable();
+      map.doubleClickZoom.enable();
+      map.boxZoom.enable();
+      map.keyboard.enable();
+      map.touchZoom.enable();
+      if (map._pioZoomCtrl && !(map._pioZoomCtrl as unknown as { _map?: L.Map })._map) {
+        map._pioZoomCtrl.addTo(map);
+      }
+    } else {
+      map.dragging.disable();
+      map.scrollWheelZoom.disable();
+      map.doubleClickZoom.disable();
+      map.boxZoom.disable();
+      map.keyboard.disable();
+      map.touchZoom.disable();
+      if (map._pioZoomCtrl && (map._pioZoomCtrl as unknown as { _map?: L.Map })._map) {
+        map.removeControl(map._pioZoomCtrl);
+      }
+      setHoveredRegion(null);
+    }
+
+    const t = window.setTimeout(() => {
+      map.invalidateSize();
+      const pendingReg = pendingFocusRegionRef.current;
+      const pendingSt = pendingFocusStoreRef.current;
+      if (isMaximized && pendingReg) {
+        pendingFocusRegionRef.current = null;
+        applyFocusRegion(pendingReg);
+      } else if (isMaximized && pendingSt) {
+        pendingFocusStoreRef.current = null;
+        applyFocusStore(pendingSt);
+      } else if (storeList.length === 1 && mappedStores.length === 1) {
+        const s = mappedStores[0];
+        map.setView([s.latitude!, s.longitude!], 13, { animate: false });
+      } else {
+        fitIndiaView(false);
+        if (!isMaximized) {
+          setViewMode('auto');
+        }
+      }
+      scheduleProjection();
+    }, 80);
+
+    return () => window.clearTimeout(t);
+  }, [isMaximized, applyFocusRegion, applyFocusStore, fitIndiaView, mappedStores, storeList.length, scheduleProjection]);
 
   // Swap keyless free tile layers when theme or tileStyle changes (NO API key required)
   useEffect(() => {
@@ -306,25 +557,44 @@ export function ViewOnMapModule({
     }
   }, [theme, tileStyle, data?.hasLocations]);
 
-  // Auto-fit map once when coordinates first load or scope region/store changes
+  // Auto-fit India once when coordinates first load or scope region/store changes
   useEffect(() => {
     hasAutoFittedRef.current = false;
-  }, [region, store, data?.locationsSummary.fileName, data?.locationsSummary.validRows]);
+  }, [regionKey, storeKey, data?.locationsSummary.fileName, data?.locationsSummary.validRows]);
 
   useEffect(() => {
     if (hasAutoFittedRef.current) return;
     if (!mapRef.current || mappedStores.length === 0) return;
-    fitAllVisible();
+    if (storeList.length === 1 && mappedStores.length === 1) {
+      const s = mappedStores[0];
+      mapRef.current.setView([s.latitude!, s.longitude!], 13, { animate: false });
+    } else {
+      fitIndiaView(false);
+    }
     hasAutoFittedRef.current = true;
-  }, [mappedStores, fitAllVisible]);
+    scheduleProjection();
+  }, [mappedStores, storeList.length, fitIndiaView, scheduleProjection]);
 
-  // Render Region bubbles OR Individual Store pins whenever data / zoom level / filters change
+  // Sync hover state class onto Leaflet anchor dots so hovering an outer card pulses its dot
+  useEffect(() => {
+    anchorMarkerMapRef.current.forEach((marker, regName) => {
+      const el = marker.getElement();
+      if (!el) return;
+      const wrap = el.querySelector('.pio-map-anchor-wrap');
+      if (wrap) {
+        wrap.classList.toggle('is-hovered', hoveredRegion === regName);
+      }
+    });
+  }, [hoveredRegion]);
+
+  // Render crisp Region Anchor Dots inside India OR Individual Store pins
   useEffect(() => {
     const map = mapRef.current;
     const layer = markersLayerRef.current;
     if (!map || !layer || !data) return;
 
     layer.clearLayers();
+    anchorMarkerMapRef.current.clear();
 
     const isFiltered = data.filtersApplied.isItemFiltered;
     const isSpecificProduct = Boolean(
@@ -343,31 +613,28 @@ export function ViewOnMapModule({
 
     if (effectiveLevel === 'regions') {
       const maxRev = Math.max(1, ...mappedRegions.map((r) => r.revenue));
+      // Determine left/right split for compact mini-tags in the square preview
+      const sortedByLng = [...mappedRegions].sort((a, b) => (a.longitude ?? 0) - (b.longitude ?? 0));
+      const leftCount = Math.ceil(sortedByLng.length / 2);
+      const leftSet = new Set(sortedByLng.slice(0, leftCount).map((r) => r.region));
+
       for (const r of mappedRegions) {
         const ratio = Math.max(0, Math.min(1, r.revenue / maxRev));
         const tier = classifyRatio(ratio);
-        const scaleClass =
-          ratio >= 0.65
-            ? 'pio-map-region-lg'
-            : ratio >= 0.3
-              ? 'pio-map-region-md'
-              : 'pio-map-region-sm';
-        const revShort = compactMoney(r.revenue, currencySymbol);
         const regionLabel = escapeHtml(r.region);
-        const billsText = formatNumber(r.orders);
-        const qtyText = formatQty(r.quantity);
-        const storeText = `${r.mappedStoreCount}${r.mappedStoreCount !== r.storeCount ? `/${r.storeCount}` : ''} stores`;
+        const revShort = compactMoney(r.revenue, currencySymbol);
+        const isLeft = leftSet.has(r.region);
+        const showMiniTag = !isMaximized;
 
         const html = `
-          <div class="pio-map-region-pin ${scaleClass} pio-tier-${tier}">
-            <div class="pio-map-region-card">
-              <div class="pio-map-region-name">${regionLabel}</div>
-              <div class="pio-map-region-rev">${escapeHtml(revShort)}</div>
-              <div class="pio-map-region-meta">${escapeHtml(billsText)} bills</div>
-              ${isSpecificProduct ? `<div class="pio-map-region-qty">Qty: ${escapeHtml(qtyText)}</div>` : ''}
-              <div class="pio-map-region-sub">${escapeHtml(storeText)}</div>
-            </div>
-            <div class="pio-map-region-tip"></div>
+          <div class="pio-map-anchor-wrap pio-tier-${tier}">
+            <span class="pio-map-anchor-ring"></span>
+            <span class="pio-map-anchor-dot"></span>
+            ${
+              showMiniTag
+                ? `<span class="pio-map-mini-tag ${isLeft ? 'is-left' : ''}">${regionLabel} · ${escapeHtml(revShort)}</span>`
+                : ''
+            }
           </div>
         `;
 
@@ -379,14 +646,21 @@ export function ViewOnMapModule({
         });
 
         const marker = L.marker([r.latitude!, r.longitude!], { icon }).addTo(layer);
-        marker.on('click', () => {
-          focusRegion(r.region);
-        });
-        marker.bindTooltip(
-          `<strong>${regionLabel}</strong><br/>Revenue: ${escapeHtml(formatCurrency(r.revenue, currencySymbol))}<br/>${billsLabel}: ${escapeHtml(billsText)}${isSpecificProduct ? `<br/>Quantity: ${escapeHtml(qtyText)}` : ''}<br/><em>Click to zoom into stores</em>`,
-          { direction: 'top', offset: [0, isSpecificProduct ? -104 : -86], className: 'pio-map-tooltip' },
+        anchorMarkerMapRef.current.set(r.region, marker);
+
+        marker.on('mouseover', () => setHoveredRegion(r.region));
+        marker.on('mouseout', () =>
+          setHoveredRegion((prev) => (prev === r.region ? null : prev)),
         );
+        marker.on('click', () => {
+          if (isMaximized) {
+            focusRegion(r.region, false);
+          } else {
+            setIsMaximized(true);
+          }
+        });
       }
+      scheduleProjection();
     } else {
       const maxRev = Math.max(1, ...mappedStores.map((s) => s.revenue));
       for (const st of mappedStores) {
@@ -460,7 +734,7 @@ export function ViewOnMapModule({
         marker.bindPopup(popupHtml, { className: 'pio-map-popup', closeButton: true, maxWidth: 280 });
       }
     }
-  }, [data, effectiveLevel, mappedRegions, mappedStores, currencySymbol, focusRegion]);
+  }, [data, effectiveLevel, mappedRegions, mappedStores, currencySymbol, focusRegion, isMaximized, scheduleProjection]);
 
   const handleUploadFile = async (file: File) => {
     setError(null);
@@ -591,6 +865,131 @@ export function ViewOnMapModule({
       `${formatNumber(q, Number.isInteger(q) ? 0 : q < 10 ? 2 : 1)}${selectedProductUnit ? ` ${selectedProductUnit}` : ''}`,
     [selectedProductUnit],
   );
+
+  // Compute live pixel-accurate outer callout positions OUTSIDE India when maximized in Regions view
+  const regionCallouts = useMemo<RegionCalloutLayout[]>(() => {
+    const map = mapRef.current;
+    if (
+      !isMaximized ||
+      effectiveLevel !== 'regions' ||
+      !map ||
+      mappedRegions.length === 0 ||
+      containerSize.width < 720 ||
+      containerSize.height < 360
+    ) {
+      return [];
+    }
+    // Dependency marker so projection updates smoothly on pan/zoom/resize
+    void projectionTick;
+
+    const maxRev = Math.max(1, ...mappedRegions.map((r) => r.revenue));
+    const cardHeight = isSpecificProductSelected ? 106 : 86;
+    const width = containerSize.width;
+    const height = containerSize.height;
+    const edgePad = 18;
+    const topSafe = 86;
+    const bottomSafe = 68;
+    const vGap = 14;
+
+    // Projected edges of India's landmass so callouts sit cleanly OUTSIDE India
+    const westCoastX = map.latLngToContainerPoint([21.5, 68.1]).x;
+    const eastCoastX = map.latLngToContainerPoint([21.5, 89.6]).x;
+
+    // Balance regions cleanly between Left (Arabian Sea) and Right (Bay of Bengal / East)
+    const sortedByLng = [...mappedRegions].sort((a, b) => (a.longitude ?? 0) - (b.longitude ?? 0));
+    const leftCount = Math.ceil(sortedByLng.length / 2);
+    const leftSet = new Set(sortedByLng.slice(0, leftCount).map((r) => r.region));
+
+    const leftItems: Array<{ r: MapRegionPoint; ax: number; ay: number; tier: 'good' | 'avg' | 'bad' }> = [];
+    const rightItems: Array<{ r: MapRegionPoint; ax: number; ay: number; tier: 'good' | 'avg' | 'bad' }> = [];
+
+    for (const r of mappedRegions) {
+      const pt = map.latLngToContainerPoint([r.latitude!, r.longitude!]);
+      const tier = classifyRatio(Math.max(0, Math.min(1, r.revenue / maxRev)));
+      const entry = { r, ax: pt.x, ay: pt.y, tier };
+      if (leftSet.has(r.region)) leftItems.push(entry);
+      else rightItems.push(entry);
+    }
+
+    leftItems.sort((a, b) => a.ay - b.ay);
+    rightItems.sort((a, b) => a.ay - b.ay);
+
+    const leftCardX = Math.max(
+      edgePad,
+      Math.min(westCoastX - CALLOUT_CARD_WIDTH - 24, width * 0.25 - CALLOUT_CARD_WIDTH * 0.5),
+    );
+    const rightCardX = Math.min(
+      width - CALLOUT_CARD_WIDTH - edgePad,
+      Math.max(eastCoastX + 24, width * 0.75 - CALLOUT_CARD_WIDTH * 0.5),
+    );
+
+    const layouts: RegionCalloutLayout[] = [];
+
+    const leftSlots = distributeVerticalSlots(
+      leftItems.map((it) => ({ desiredY: it.ay, height: cardHeight })),
+      topSafe,
+      height - bottomSafe,
+      vGap,
+    );
+    leftItems.forEach((it, idx) => {
+      const cardY = leftSlots[idx];
+      const edgeX = leftCardX + CALLOUT_CARD_WIDTH;
+      const edgeY = cardY + cardHeight / 2;
+      const elbowX = edgeX + Math.min(34, Math.max(14, (it.ax - edgeX) * 0.32));
+      layouts.push({
+        region: it.r,
+        tier: it.tier,
+        side: 'left',
+        anchorX: it.ax,
+        anchorY: it.ay,
+        cardX: leftCardX,
+        cardY,
+        cardHeight,
+        edgeX,
+        edgeY,
+        elbowX,
+      });
+    });
+
+    const rightSlots = distributeVerticalSlots(
+      rightItems.map((it) => ({ desiredY: it.ay, height: cardHeight })),
+      topSafe,
+      height - bottomSafe,
+      vGap,
+    );
+    rightItems.forEach((it, idx) => {
+      const cardY = rightSlots[idx];
+      const edgeX = rightCardX;
+      const edgeY = cardY + cardHeight / 2;
+      const elbowX = edgeX - Math.min(34, Math.max(14, (edgeX - it.ax) * 0.32));
+      layouts.push({
+        region: it.r,
+        tier: it.tier,
+        side: 'right',
+        anchorX: it.ax,
+        anchorY: it.ay,
+        cardX: rightCardX,
+        cardY,
+        cardHeight,
+        edgeX,
+        edgeY,
+        elbowX,
+      });
+    });
+
+    return layouts;
+  }, [
+    isMaximized,
+    effectiveLevel,
+    mappedRegions,
+    containerSize.width,
+    containerSize.height,
+    projectionTick,
+    isSpecificProductSelected,
+  ]);
+
+  const isDarkTheme = theme === 'dark';
+  const showOuterCallouts = isMaximized && effectiveLevel === 'regions' && regionCallouts.length > 0;
 
   return (
     <div className="space-y-4">
@@ -897,12 +1296,12 @@ export function ViewOnMapModule({
             {mappedStores.length > 0 && (
               <button
                 type="button"
-                onClick={fitAllVisible}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#C6C1B5] text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors cursor-pointer"
-                title="Fit all stores in view"
+                onClick={() => setIsMaximized(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#15803D] text-white hover:bg-[#166534] transition-colors cursor-pointer"
+                title="Open full-screen India map with outer region callouts"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>Fit All</span>
+                <span>Maximize Map</span>
               </button>
             )}
           </div>
@@ -994,236 +1393,462 @@ export function ViewOnMapModule({
         )}
       </section>
 
-      {/* Interactive Leaflet Map Canvas */}
-      {locSummary?.hasLocations ? (
-        <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden relative">
-          <div
-            ref={mapContainerRef}
-            className="w-full h-[540px] sm:h-[600px] z-0 pio-leaflet-host"
-          />
+      {/* Compact Square Map Preview (clicks to Maximize) + Breakdown Table side-by-side */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left: Compact Square Map Card OR Full-Screen Maximized Map Overlay */}
+        <div className="lg:col-span-5">
+          {locSummary?.hasLocations ? (
+            <>
+              {/* Placeholder keeps grid geometry stable when map is maximized */}
+              {isMaximized && (
+                <div className="w-full aspect-square max-h-[500px] rounded-xl border border-dashed border-[#C6C1B5] bg-[#FAF9F5] flex flex-col items-center justify-center gap-2 text-xs text-[#5E5C56]">
+                  <Maximize2 className="w-5 h-5 perf-text-good" />
+                  <span>Map is open in full-screen view</span>
+                </div>
+              )}
 
-          {loading && (
-            <div className="absolute top-3 right-3 z-[400] px-3 py-1.5 rounded-full bg-white/95 border border-[#C6C1B5] text-xs font-medium text-[#1C1C1A] shadow-sm inline-flex items-center gap-1.5">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0F766E]" />
-              <span>Updating map…</span>
-            </div>
+              <section
+                ref={mapWrapperRef}
+                className={
+                  isMaximized
+                    ? `fixed inset-0 z-[1000] overflow-hidden ${isDarkTheme ? 'bg-[#0a0a0a]' : 'bg-[#e8edf1]'}`
+                    : 'bg-white border border-[#DDD9CE] rounded-xl overflow-hidden relative aspect-square max-h-[500px] w-full shadow-xs group'
+                }
+              >
+                <div
+                  ref={mapContainerRef}
+                  className="w-full h-full z-0 pio-leaflet-host"
+                />
+
+                {/* In compact square preview: click anywhere on the square to maximize */}
+                {!isMaximized && (
+                  <button
+                    type="button"
+                    onClick={() => setIsMaximized(true)}
+                    aria-label="Click to maximize India map"
+                    className="absolute inset-0 z-[415] cursor-pointer bg-transparent hover:bg-black/[0.03] transition-colors flex flex-col justify-between p-3 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-[#C6C1B5] text-[11px] font-semibold text-[#1C1C1A] shadow-sm">
+                        <Compass className="w-3.5 h-3.5 perf-text-good" />
+                        India Map
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#15803D] text-white text-[11px] font-semibold shadow-sm group-hover:scale-105 transition-transform">
+                        <Maximize2 className="w-3 h-3" />
+                        Maximize
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-center w-full">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1C1C1A]/85 text-white text-[11px] font-medium shadow-md backdrop-blur-xs">
+                        <Maximize2 className="w-3 h-3" />
+                        Click square to expand &amp; view region callouts
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* Maximized-only: Live SVG Leader Lines connecting region dots inside India to outer cards */}
+                {showOuterCallouts && (
+                  <svg
+                    className="absolute inset-0 z-[410] w-full h-full pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    {regionCallouts.map((c) => {
+                      const stroke = tierColorHex(c.tier, isDarkTheme);
+                      const isHov = hoveredRegion === c.region.region;
+                      const isDimmed = hoveredRegion !== null && !isHov;
+                      const d = `M ${c.anchorX} ${c.anchorY} L ${c.elbowX} ${c.edgeY} L ${c.edgeX} ${c.edgeY}`;
+                      return (
+                        <g
+                          key={c.region.region}
+                          style={{
+                            opacity: isDimmed ? 0.35 : 1,
+                            transition: 'opacity 140ms ease',
+                          }}
+                        >
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={isDarkTheme ? '#000000' : '#ffffff'}
+                            strokeWidth={isHov ? 5.5 : 4.2}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            opacity={0.88}
+                          />
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={stroke}
+                            strokeWidth={isHov ? 3 : 2}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <circle
+                            cx={c.edgeX}
+                            cy={c.edgeY}
+                            r={isHov ? 4.5 : 3.5}
+                            fill={stroke}
+                            stroke={isDarkTheme ? '#000000' : '#ffffff'}
+                            strokeWidth={1.5}
+                          />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
+
+                {/* Maximized-only: Outer Region Detail Cards positioned OUTSIDE India */}
+                {showOuterCallouts && (
+                  <div className="absolute inset-0 z-[420] pointer-events-none">
+                    {regionCallouts.map((c) => {
+                      const isHov = hoveredRegion === c.region.region;
+                      const isDimmed = hoveredRegion !== null && !isHov;
+                      const cls = PERF_CLASSES[c.tier];
+                      const r = c.region;
+                      return (
+                        <button
+                          key={r.region}
+                          type="button"
+                          onClick={() => focusRegion(r.region, false)}
+                          onMouseEnter={() => setHoveredRegion(r.region)}
+                          onMouseLeave={() =>
+                            setHoveredRegion((prev) => (prev === r.region ? null : prev))
+                          }
+                          style={{
+                            left: `${Math.round(c.cardX)}px`,
+                            top: `${Math.round(c.cardY)}px`,
+                            opacity: isDimmed ? 0.55 : 1,
+                          }}
+                          className={`pio-callout-card pio-tier-${c.tier} is-side-${c.side} ${isHov ? 'is-hovered' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="pio-callout-title text-xs font-bold text-[#1C1C1A] truncate">
+                              {r.region}
+                            </span>
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
+                          </div>
+                          <div className={`text-base font-mono font-bold tabular-nums leading-tight mt-0.5 ${cls.text}`}>
+                            {compactMoney(r.revenue, currencySymbol)}
+                          </div>
+                          <div className="pio-callout-meta flex items-center justify-between gap-2 text-[11px] text-[#5E5C56] mt-0.5">
+                            <span className="font-mono tabular-nums font-semibold">
+                              {formatNumber(r.orders)} bills
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              {r.mappedStoreCount}
+                              {r.mappedStoreCount !== r.storeCount ? `/${r.storeCount}` : ''} stores
+                            </span>
+                          </div>
+                          {isSpecificProductSelected && (
+                            <div className="text-[11px] font-mono font-bold perf-text-avg mt-1">
+                              Qty: {formatProductQty(r.quantity)}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {loading && (
+                  <div className="absolute top-3 right-3 z-[450] px-3 py-1.5 rounded-full bg-white/95 border border-[#C6C1B5] text-xs font-medium text-[#1C1C1A] shadow-sm inline-flex items-center gap-1.5">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0F766E]" />
+                    <span>Updating…</span>
+                  </div>
+                )}
+
+                {/* Maximized-only minimal floating controls bar (ONLY map + essential actions) */}
+                {isMaximized && (
+                  <>
+                    <div className="absolute top-3 left-14 right-3 z-[460] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                      <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+                        {effectiveLevel === 'stores' && (
+                          <button
+                            type="button"
+                            onClick={handleBackToIndia}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#15803D] text-white text-xs font-semibold shadow-md hover:bg-[#166534] cursor-pointer"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                            <span>Back to India</span>
+                          </button>
+                        )}
+
+                        <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-white/95 p-0.5 text-xs shadow-md backdrop-blur-xs">
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'regions', label: 'Regions' },
+                              { id: 'stores', label: 'Stores' },
+                            ] as const
+                          ).map((mode) => (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => {
+                                setViewMode(mode.id);
+                                if (mode.id === 'regions') {
+                                  window.setTimeout(() => fitIndiaView(true), 20);
+                                }
+                              }}
+                              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                                viewMode === mode.id
+                                  ? 'bg-[#15803D] text-white'
+                                  : 'text-[#5E5C56] hover:text-[#1C1C1A]'
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setTileStyle((t) => (t === 'clean' ? 'street' : 'clean'))}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/95 border border-[#C6C1B5] text-[#1C1C1A] shadow-md hover:border-[#1C1C1A] cursor-pointer"
+                        >
+                          <Layers className="w-3.5 h-3.5" />
+                          <span>{tileStyle === 'clean' ? 'Street Map' : 'Clean Map'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={fitAllVisible}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/95 border border-[#C6C1B5] text-[#1C1C1A] shadow-md hover:border-[#1C1C1A] cursor-pointer"
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                          <span>{effectiveLevel === 'regions' ? 'Center India' : 'Fit Stores'}</span>
+                        </button>
+
+                        {activeFilterSummary && (
+                          <span className="px-2.5 py-1.5 rounded-lg bg-white/95 border border-[#16A34A]/50 text-[11px] font-semibold perf-text-good shadow-md max-w-[260px] truncate">
+                            {activeFilterSummary}
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsMaximized(false)}
+                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1C1C1A] text-white text-xs font-semibold shadow-lg hover:bg-[#33322E] cursor-pointer"
+                        aria-label="Exit full-screen map"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        <span>Exit Full Map</span>
+                      </button>
+                    </div>
+
+                    <div className="absolute bottom-3 left-3 z-[460] px-3 py-1.5 rounded-lg bg-white/95 border border-[#C6C1B5] text-[11px] shadow-md flex flex-wrap items-center gap-3 backdrop-blur-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold perf-text-good">
+                        <span className="w-2.5 h-2.5 rounded-full perf-dot-good" />
+                        Top Performers
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold perf-text-avg">
+                        <span className="w-2.5 h-2.5 rounded-full perf-dot-avg" />
+                        Average
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold perf-text-bad">
+                        <span className="w-2.5 h-2.5 rounded-full perf-dot-bad" />
+                        Needs Attention
+                      </span>
+                      <span className="text-[#5E5C56] hidden sm:inline">
+                        · {effectiveLevel === 'regions'
+                          ? 'Click any region dot or outer card to zoom into stores'
+                          : 'Click any pin for details · Press Esc to exit'}
+                      </span>
+                    </div>
+                  </>
+                )}
+              </section>
+            </>
+          ) : (
+            <section className="bg-white border border-[#DDD9CE] rounded-xl p-8 text-center space-y-2 aspect-square max-h-[500px] flex flex-col items-center justify-center">
+              <MapPin className="w-8 h-8 text-[#5E5C56] mx-auto" />
+              <div className="text-sm font-semibold text-[#1C1C1A]">
+                Upload coordinates to preview the India map
+              </div>
+              <p className="text-xs text-[#5E5C56] max-w-xs mx-auto">
+                Download the pre-filled Template CSV above if you need a ready-to-fill list of all
+                stores in your sales data.
+              </p>
+            </section>
           )}
+        </div>
 
-          <div className="absolute top-3 left-14 z-[400] px-3 py-1.5 rounded-lg bg-white/95 border border-[#C6C1B5] text-[11px] shadow-sm flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 font-semibold perf-text-good">
-              <span className="w-2.5 h-2.5 rounded-full perf-dot-good" />
-              Top Performers
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold perf-text-avg">
-              <span className="w-2.5 h-2.5 rounded-full perf-dot-avg" />
-              Average
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold perf-text-bad">
-              <span className="w-2.5 h-2.5 rounded-full perf-dot-bad" />
-              Needs Attention
-            </span>
+        {/* Right: Region / Store Breakdown Directory Table */}
+        <section className="lg:col-span-7 bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-[#ECEAE2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-sm font-semibold text-[#1C1C1A]">
+                {effectiveLevel === 'regions'
+                  ? 'Region Revenue & Bill Summary'
+                  : 'Individual Store Revenue & Bill Summary'}
+              </h3>
+              <p className="text-xs text-[#5E5C56] mt-0.5">
+                {locSummary?.hasLocations
+                  ? 'Click any row to open the full-screen map focused on that location.'
+                  : 'Revenue & bill totals are ready below — upload coordinates to plot them on the map.'}
+              </p>
+            </div>
+
+            <div className="relative w-full sm:w-56">
+              <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+                placeholder={effectiveLevel === 'regions' ? 'Search region…' : 'Search store…'}
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
+              />
+            </div>
           </div>
 
-          <div className="absolute bottom-3 left-3 z-[400] px-3 py-1.5 rounded-lg bg-white/95 border border-[#C6C1B5] text-[11px] text-[#5E5C56] shadow-sm">
+          <div className="overflow-x-auto max-h-[430px]">
             {effectiveLevel === 'regions' ? (
-              <span>
-                Click any <strong>region pin</strong> or zoom in (zoom {STORE_ZOOM_THRESHOLD}+)
-                to inspect individual stores.
-              </span>
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE]">
+                  <tr className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+                    <th className="py-2.5 px-4">Region</th>
+                    <th className="py-2.5 px-3 text-right">Stores Mapped</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {activeFilterSummary ? 'Filtered Revenue' : 'Revenue'}
+                    </th>
+                    {isSpecificProductSelected && (
+                      <th className="py-2.5 px-3 text-right">Quantity</th>
+                    )}
+                    <th className="py-2.5 px-3 text-right">No. of Bills</th>
+                    <th className="py-2.5 px-3 text-right">Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECEAE2] text-xs">
+                  {(() => {
+                    const maxRev = Math.max(1, ...filteredTableRegions.map((x) => x.revenue));
+                    return filteredTableRegions.map((r) => {
+                      const ratio = r.revenue / maxRev;
+                      const tier = classifyRatio(ratio);
+                      const cls = PERF_CLASSES[tier];
+                      return (
+                        <tr
+                          key={r.region}
+                          onClick={() => r.latitude !== null && focusRegion(r.region, true)}
+                          className={`${cls.row} ${r.latitude !== null ? 'cursor-pointer' : 'opacity-70'}`}
+                        >
+                          <td className="py-2.5 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
+                              <span className="font-semibold text-[#1C1C1A]">{r.region}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
+                            {r.mappedStoreCount} / {r.storeCount}
+                          </td>
+                          <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${cls.text}`}>
+                            {formatCurrency(r.revenue, currencySymbol)}
+                          </td>
+                          {isSpecificProductSelected && (
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold perf-text-avg">
+                              {formatProductQty(r.quantity)}
+                            </td>
+                          )}
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
+                            {formatNumber(r.orders)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <div className="w-12 h-1.5 rounded-full bg-black/5 overflow-hidden hidden sm:block">
+                                <div
+                                  className={`h-full rounded-full ${cls.bar}`}
+                                  style={{ width: `${Math.max(6, Math.round(ratio * 100))}%` }}
+                                />
+                              </div>
+                              <span className={`font-semibold ${cls.text}`}>{formatPct(r.sharePct, 1)}</span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
             ) : (
-              <span>
-                Showing <strong>individual stores</strong>. Click any pin for details, or zoom out
-                for region totals.
-              </span>
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE]">
+                  <tr className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+                    <th className="py-2.5 px-4">Store</th>
+                    <th className="py-2.5 px-3">Region</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {activeFilterSummary ? 'Filtered Revenue' : 'Revenue'}
+                    </th>
+                    {isSpecificProductSelected && (
+                      <th className="py-2.5 px-3 text-right">Quantity</th>
+                    )}
+                    <th className="py-2.5 px-3 text-right">No. of Bills</th>
+                    <th className="py-2.5 px-3 text-right">Share</th>
+                    <th className="py-2.5 px-3 text-right">Map Pin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECEAE2] text-xs">
+                  {(() => {
+                    const maxRev = Math.max(1, ...filteredTableStores.map((x) => x.revenue));
+                    return filteredTableStores.map((st) => {
+                      const ratio = st.revenue / maxRev;
+                      const tier = st.revenue <= 0 ? 'bad' : classifyRatio(ratio);
+                      const cls = PERF_CLASSES[tier];
+                      return (
+                        <tr
+                          key={st.storeKey}
+                          onClick={() => st.hasCoords && focusStore(st, true)}
+                          className={`${cls.row} ${st.hasCoords ? 'cursor-pointer' : 'opacity-70'}`}
+                        >
+                          <td className="py-2.5 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
+                              <div className="font-semibold text-[#1C1C1A]">{st.storeName}</div>
+                            </div>
+                            {st.storeCode && (
+                              <div className="text-[11px] font-mono text-[#5E5C56] pl-4">{st.storeCode}</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-[#5E5C56]">{st.region}</td>
+                          <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${cls.text}`}>
+                            {formatCurrency(st.revenue, currencySymbol)}
+                          </td>
+                          {isSpecificProductSelected && (
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold perf-text-avg">
+                              {formatProductQty(st.quantity)}
+                            </td>
+                          )}
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
+                            {formatNumber(st.orders)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <div className="w-12 h-1.5 rounded-full bg-black/5 overflow-hidden hidden sm:block">
+                                <div
+                                  className={`h-full rounded-full ${cls.bar}`}
+                                  style={{ width: `${Math.max(4, Math.round(ratio * 100))}%` }}
+                                />
+                              </div>
+                              <span className={`font-semibold ${cls.text}`}>{formatPct(st.sharePct, 1)}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {st.hasCoords ? (
+                              <span className="text-[11px] font-semibold perf-text-good">Mapped</span>
+                            ) : (
+                              <span className="text-[11px] font-semibold perf-text-bad">Missing</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
             )}
           </div>
         </section>
-      ) : (
-        <section className="bg-white border border-[#DDD9CE] rounded-xl p-10 text-center space-y-2">
-          <MapPin className="w-8 h-8 text-[#5E5C56] mx-auto" />
-          <div className="text-sm font-semibold text-[#1C1C1A]">
-            Upload your store latitude &amp; longitude file to display the interactive map
-          </div>
-          <p className="text-xs text-[#5E5C56] max-w-md mx-auto">
-            Download the pre-filled Template CSV above if you need a ready-to-fill list of all
-            stores currently in your sales data.
-          </p>
-        </section>
-      )}
-
-      {/* Region / Store Breakdown Directory Table */}
-      <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-[#ECEAE2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="font-display text-sm font-semibold text-[#1C1C1A]">
-              {effectiveLevel === 'regions'
-                ? 'Region Revenue & Bill Summary'
-                : 'Individual Store Revenue & Bill Summary'}
-            </h3>
-            <p className="text-xs text-[#5E5C56] mt-0.5">
-              {locSummary?.hasLocations
-                ? 'Click any row to zoom straight to that location on the map.'
-                : 'Revenue & bill totals are ready below — upload coordinates to plot them on the map.'}
-            </p>
-          </div>
-
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={tableSearch}
-              onChange={(e) => setTableSearch(e.target.value)}
-              placeholder={effectiveLevel === 'regions' ? 'Search region…' : 'Search store…'}
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-            />
-          </div>
-        </div>
-
-        <div className="overflow-x-auto max-h-[420px]">
-          {effectiveLevel === 'regions' ? (
-            <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE]">
-                <tr className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
-                  <th className="py-2.5 px-4">Region</th>
-                  <th className="py-2.5 px-3 text-right">Stores Mapped</th>
-                  <th className="py-2.5 px-3 text-right">
-                    {activeFilterSummary ? 'Filtered Revenue' : 'Revenue'}
-                  </th>
-                  {isSpecificProductSelected && (
-                    <th className="py-2.5 px-3 text-right">Quantity</th>
-                  )}
-                  <th className="py-2.5 px-3 text-right">No. of Bills</th>
-                  <th className="py-2.5 px-3 text-right">Share</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ECEAE2] text-xs">
-                {(() => {
-                  const maxRev = Math.max(1, ...filteredTableRegions.map((x) => x.revenue));
-                  return filteredTableRegions.map((r) => {
-                    const ratio = r.revenue / maxRev;
-                    const tier = classifyRatio(ratio);
-                    const cls = PERF_CLASSES[tier];
-                    return (
-                      <tr
-                        key={r.region}
-                        onClick={() => focusRegion(r.region)}
-                        className={`${cls.row} ${r.latitude !== null ? 'cursor-pointer' : 'opacity-70'}`}
-                      >
-                        <td className="py-2.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
-                            <span className="font-semibold text-[#1C1C1A]">{r.region}</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
-                          {r.mappedStoreCount} / {r.storeCount}
-                        </td>
-                        <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${cls.text}`}>
-                          {formatCurrency(r.revenue, currencySymbol)}
-                        </td>
-                        {isSpecificProductSelected && (
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold perf-text-avg">
-                            {formatProductQty(r.quantity)}
-                          </td>
-                        )}
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
-                          {formatNumber(r.orders)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <div className="w-12 h-1.5 rounded-full bg-black/5 overflow-hidden hidden sm:block">
-                              <div
-                                className={`h-full rounded-full ${cls.bar}`}
-                                style={{ width: `${Math.max(6, Math.round(ratio * 100))}%` }}
-                              />
-                            </div>
-                            <span className={`font-semibold ${cls.text}`}>{formatPct(r.sharePct, 1)}</span>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  });
-                })()}
-              </tbody>
-            </table>
-          ) : (
-            <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE]">
-                <tr className="text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
-                  <th className="py-2.5 px-4">Store</th>
-                  <th className="py-2.5 px-3">Region</th>
-                  <th className="py-2.5 px-3 text-right">
-                    {activeFilterSummary ? 'Filtered Revenue' : 'Revenue'}
-                  </th>
-                  {isSpecificProductSelected && (
-                    <th className="py-2.5 px-3 text-right">Quantity</th>
-                  )}
-                  <th className="py-2.5 px-3 text-right">No. of Bills</th>
-                  <th className="py-2.5 px-3 text-right">Share</th>
-                  <th className="py-2.5 px-3 text-right">Map Pin</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ECEAE2] text-xs">
-                {(() => {
-                  const maxRev = Math.max(1, ...filteredTableStores.map((x) => x.revenue));
-                  return filteredTableStores.map((st) => {
-                    const ratio = st.revenue / maxRev;
-                    const tier = st.revenue <= 0 ? 'bad' : classifyRatio(ratio);
-                    const cls = PERF_CLASSES[tier];
-                    return (
-                      <tr
-                        key={st.storeKey}
-                        onClick={() => st.hasCoords && focusStore(st)}
-                        className={`${cls.row} ${st.hasCoords ? 'cursor-pointer' : 'opacity-70'}`}
-                      >
-                        <td className="py-2.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${cls.dot}`} />
-                            <div className="font-semibold text-[#1C1C1A]">{st.storeName}</div>
-                          </div>
-                          {st.storeCode && (
-                            <div className="text-[11px] font-mono text-[#5E5C56] pl-4">{st.storeCode}</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-[#5E5C56]">{st.region}</td>
-                        <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${cls.text}`}>
-                          {formatCurrency(st.revenue, currencySymbol)}
-                        </td>
-                        {isSpecificProductSelected && (
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold perf-text-avg">
-                            {formatProductQty(st.quantity)}
-                          </td>
-                        )}
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
-                          {formatNumber(st.orders)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <div className="w-12 h-1.5 rounded-full bg-black/5 overflow-hidden hidden sm:block">
-                              <div
-                                className={`h-full rounded-full ${cls.bar}`}
-                                style={{ width: `${Math.max(4, Math.round(ratio * 100))}%` }}
-                              />
-                            </div>
-                            <span className={`font-semibold ${cls.text}`}>{formatPct(st.sharePct, 1)}</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {st.hasCoords ? (
-                            <span className="text-[11px] font-semibold perf-text-good">Mapped</span>
-                          ) : (
-                            <span className="text-[11px] font-semibold perf-text-bad">Missing</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  });
-                })()}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </section>
+      </div>
     </div>
   );
 }
