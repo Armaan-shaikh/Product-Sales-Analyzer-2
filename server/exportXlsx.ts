@@ -2591,6 +2591,230 @@ export async function buildListWorkbookBuffer(
       fileBase = `reviewed-stock-${dateSlug}-${scopeSlug}`;
       break;
     }
+
+    case 'overall-review': {
+      const review = analyticsStore.getOverallReview({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        includeIgnored: params.includeIgnored,
+      });
+
+      addSingleListSheet(
+        wb,
+        'Executive Summary',
+        ['Metric', 'Value'],
+        [
+          ['Selected Date Range', review.dateRange ? `${review.dateRange.min} to ${review.dateRange.max}` : '—'],
+          ['Full Dataset Range', review.fullDateRange ? `${review.fullDateRange.min} to ${review.fullDateRange.max}` : '—'],
+          ['Observed Active Days', review.observedDays],
+          ['Total Sales', review.kpis.totalSales],
+          ['Avg Daily Sales', review.kpis.avgDailySales],
+          ['Avg Monthly Run-Rate (Daily x 30)', review.kpis.avgMonthlySales],
+          ['Total Bills', review.kpis.totalOrders],
+          ['Avg Bill Value', review.kpis.avgBillValue],
+          ['Total Stores in Scope', review.kpis.totalStores],
+          ['Active Selling Stores', review.kpis.activeStores],
+          ['New Stores (< 2 months history)', review.kpis.newStoreCount],
+          ['Closed Stores (14+ days inactive)', review.kpis.closedStoreCount],
+          ['Discount Rate %', review.kpis.discountRatePct],
+          ['Void Rate %', review.kpis.voidRatePct],
+          [
+            'Top Performing Store',
+            review.kpis.topStore
+              ? `${review.kpis.topStore.storeName} (${review.kpis.topStore.region}) - ${review.kpis.topStore.avgMonthlySales.toFixed(0)}/mo`
+              : '—',
+          ],
+          ...review.divisions.map((d) => [
+            `${d.label} (${d.thresholdLabel})`,
+            `${d.storeCount} stores · ${d.totalSales.toFixed(0)} total (${d.shareOfSalesPct}% share)`,
+          ]),
+        ],
+      );
+
+      addSingleListSheet(
+        wb,
+        'Store Leaderboard',
+        [
+          'Rank',
+          'Store Name',
+          'Store Code',
+          'Region',
+          'Status',
+          'Division',
+          'Total Sales',
+          'Avg Daily Sales',
+          'Avg Monthly Sales',
+          'Bills',
+          'Avg Bill Value',
+          'Active Days',
+          'Share %',
+          'Discount %',
+          'Void %',
+          'First Sale Date',
+          'Last Sale Date',
+          'Days Since Last Sale',
+          'Lifetime Avg Daily',
+        ],
+        review.leaderboard.map((s) => [
+          s.rank,
+          s.storeName,
+          s.storeCode,
+          s.region,
+          s.status,
+          s.division,
+          s.totalSales,
+          s.avgDailySales,
+          s.avgMonthlySales,
+          s.orders,
+          s.avgBillValue,
+          s.activeDays,
+          s.sharePct,
+          s.discountRatePct,
+          s.voidRatePct,
+          s.firstSaleDate,
+          s.lastSaleDate,
+          s.daysSinceLastSale,
+          s.lifetimeAvgDailySales,
+        ]),
+      );
+
+      addSingleListSheet(
+        wb,
+        'New & Closed Stores',
+        [
+          'Group',
+          'Store Name',
+          'Region',
+          'First Sale Date',
+          'Last Sale Date',
+          'Days Inactive',
+          'Period Total Sales',
+          'Period Avg Daily',
+          'Historical Avg Daily',
+          'Historical Avg Monthly',
+          'Historical Total Sales',
+        ],
+        [
+          ...review.newStores.map((s) => [
+            'New Store (< 2 months)',
+            s.storeName,
+            s.region,
+            s.firstSaleDate,
+            s.lastSaleDate,
+            s.daysSinceLastSale,
+            s.totalSales,
+            s.avgDailySales,
+            s.lifetimeAvgDailySales,
+            s.lifetimeAvgMonthlySales,
+            s.lifetimeSales,
+          ]),
+          ...review.closedStores.map((s) => [
+            'Closed Store (14+ days stopped)',
+            s.storeName,
+            s.region,
+            s.firstSaleDate,
+            s.lastSaleDate,
+            s.daysSinceLastSale,
+            s.totalSales,
+            s.avgDailySales,
+            s.lifetimeAvgDailySales,
+            s.lifetimeAvgMonthlySales,
+            s.lifetimeSales,
+          ]),
+        ],
+      );
+
+      addSingleListSheet(
+        wb,
+        'Categories & Sub-Categories',
+        [
+          'Category',
+          'Sub-Category',
+          'Total Sales',
+          'Daily Avg Sales',
+          'Monthly Avg Sales',
+          'Quantity',
+          'Products',
+          'Share in Category %',
+          'Share Overall %',
+        ],
+        review.categories.flatMap((c) => [
+          [
+            c.category,
+            'ALL (Category Total)',
+            c.totalSales,
+            c.dailyAvgSales,
+            c.monthlyAvgSales,
+            c.quantity,
+            c.productCount,
+            100,
+            c.shareOverallPct,
+          ],
+          ...c.subCategories.map((sc) => [
+            c.category,
+            sc.subCategory,
+            sc.totalSales,
+            sc.dailyAvgSales,
+            sc.monthlyAvgSales,
+            sc.quantity,
+            sc.productCount,
+            sc.shareInCategoryPct,
+            sc.shareOverallPct,
+          ]),
+        ]),
+      );
+
+      addSingleListSheet(
+        wb,
+        'Top & Bottom Products',
+        [
+          'Category',
+          'Group',
+          'Product Name',
+          'Sub-Category',
+          'Unit',
+          'Total Sales',
+          'Daily Avg Sales',
+          'Monthly Avg Sales',
+          'Quantity',
+          'Share in Category %',
+          'Stores Selling',
+        ],
+        review.categories.flatMap((c) => [
+          ...c.topProducts.map((p) => [
+            c.category,
+            'Top Performer',
+            p.name,
+            p.subCategory,
+            p.unit,
+            p.totalSales,
+            p.dailyAvgSales,
+            p.monthlyAvgSales,
+            p.quantity,
+            p.shareInCategoryPct,
+            p.storeCount,
+          ]),
+          ...c.bottomProducts.map((p) => [
+            c.category,
+            'Bottom Performer',
+            p.name,
+            p.subCategory,
+            p.unit,
+            p.totalSales,
+            p.dailyAvgSales,
+            p.monthlyAvgSales,
+            p.quantity,
+            p.shareInCategoryPct,
+            p.storeCount,
+          ]),
+        ]),
+      );
+
+      fileBase = `overall-board-review-${scopeSlug}`;
+      break;
+    }
   }
 
   const rawBuf = await wb.xlsx.writeBuffer();

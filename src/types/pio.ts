@@ -1,5 +1,6 @@
 export type ModuleId =
   | 'import'
+  | 'overall-review'
   | 'product-info'
   | 'product-sales'
   | 'product-contribution'
@@ -1074,6 +1075,7 @@ export interface AnalysisSettings {
 }
 
 export type ExportListId =
+  | 'overall-review'
   | 'loaded-datasets'
   | 'product-catalog'
   | 'product-store-breakdown'
@@ -1203,5 +1205,134 @@ export interface MapAnalyticsResponse {
   };
   regions: MapRegionPoint[];
   stores: MapStorePoint[];
+}
+
+export type StoreDivision = 'A' | 'B' | 'C';
+export type StoreLifecycleStatus = 'Active' | 'New' | 'Closed';
+
+export interface OverallReviewStoreItem {
+  rank: number;
+  storeKey: string;
+  storeCode: string;
+  storeName: string;
+  region: string;
+  division: StoreDivision;
+  status: StoreLifecycleStatus;
+  totalSales: number;
+  avgDailySales: number;
+  avgMonthlySales: number;
+  orders: number;
+  avgBillValue: number;
+  quantity: number;
+  discount: number;
+  discountRatePct: number;
+  voidAmount: number;
+  voidRatePct: number;
+  sharePct: number;
+  activeDays: number;
+  firstSaleDate: string;
+  lastSaleDate: string;
+  lifespanDays: number;
+  daysSinceLastSale: number;
+  lifetimeActiveDays: number;
+  lifetimeSales: number;
+  lifetimeAvgDailySales: number;
+  lifetimeAvgMonthlySales: number;
+}
+
+export interface OverallReviewDivisionSummary {
+  division: StoreDivision;
+  label: string;
+  thresholdLabel: string;
+  storeCount: number;
+  shareOfStoresPct: number;
+  totalSales: number;
+  shareOfSalesPct: number;
+  avgMonthlySales: number;
+  avgDailySales: number;
+  stores: OverallReviewStoreItem[];
+}
+
+export interface OverallReviewProductItem {
+  productId: string;
+  name: string;
+  category: string;
+  subCategory: string;
+  unit: string;
+  totalSales: number;
+  dailyAvgSales: number;
+  monthlyAvgSales: number;
+  quantity: number;
+  orders: number;
+  shareInCategoryPct: number;
+  storeCount: number;
+}
+
+export interface OverallReviewSubCategoryItem {
+  subCategory: string;
+  totalSales: number;
+  dailyAvgSales: number;
+  monthlyAvgSales: number;
+  quantity: number;
+  productCount: number;
+  shareInCategoryPct: number;
+  shareOverallPct: number;
+}
+
+export interface OverallReviewCategoryItem {
+  category: string;
+  totalSales: number;
+  dailyAvgSales: number;
+  monthlyAvgSales: number;
+  quantity: number;
+  productCount: number;
+  shareOverallPct: number;
+  subCategories: OverallReviewSubCategoryItem[];
+  topProducts: OverallReviewProductItem[];
+  bottomProducts: OverallReviewProductItem[];
+}
+
+export interface OverallReviewDailyPoint {
+  date: string;
+  revenue: number;
+  orders: number;
+  activeStores: number;
+}
+
+export interface OverallReviewResponse {
+  hasData: boolean;
+  dateRange: { min: string; max: string } | null;
+  fullDateRange: { min: string; max: string } | null;
+  observedDays: number;
+  periodMonths: number;
+  datasetSpanDays: number;
+  lifecycleNote: string | null;
+  thresholds: {
+    divisionAMinMonthly: number;
+    divisionBMinMonthly: number;
+    newStoreMaxDays: number;
+    closedGapDays: number;
+  };
+  kpis: {
+    totalSales: number;
+    avgDailySales: number;
+    avgMonthlySales: number;
+    totalOrders: number;
+    avgBillValue: number;
+    totalStores: number;
+    activeStores: number;
+    newStoreCount: number;
+    closedStoreCount: number;
+    discountRatePct: number;
+    voidRatePct: number;
+    topStore: OverallReviewStoreItem | null;
+    lowestActiveStore: OverallReviewStoreItem | null;
+  };
+  dailyTrend: OverallReviewDailyPoint[];
+  divisions: OverallReviewDivisionSummary[];
+  newStores: OverallReviewStoreItem[];
+  closedStores: OverallReviewStoreItem[];
+  leaderboard: OverallReviewStoreItem[];
+  categories: OverallReviewCategoryItem[];
 }
 

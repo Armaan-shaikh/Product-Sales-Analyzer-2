@@ -9,6 +9,11 @@ import type {
   DataIssueSeverity,
   ForecastConfidenceLabel,
   ForecastTrendLabel,
+  OverallReviewCategoryItem,
+  OverallReviewDivisionSummary,
+  OverallReviewProductItem,
+  OverallReviewResponse,
+  OverallReviewStoreItem,
   PredictionResponse,
   ProductComparisonResponse,
   ProductDetailResponse,
@@ -18,6 +23,8 @@ import type {
   ProductStoreAllocationItem,
   ProductStoreForecastItem,
   RecommendationResponse,
+  StoreDivision,
+  StoreLifecycleStatus,
   StoreOption,
   StoreRecommendationItem,
   TimingAnalysisResponse,
@@ -4794,6 +4801,602 @@ class AnalyticsStore {
       productUnit: matchedProd?.unit || null,
       isItemFiltered: Boolean(norm.hasCategoryFilter || prodFilter),
       stores,
+    };
+  }
+
+  getOverallReview(filter: ScopeFilter = {}): OverallReviewResponse {
+    const DIVISION_A_MIN = 3_500_000; // > ₹35L avg monthly sales
+    const DIVISION_B_MIN = 2_000_000; // > ₹20L avg monthly sales
+    const NEW_STORE_MAX_DAYS = 60;    // < 2 months of data
+    const CLOSED_GAP_DAYS = 14;       // stopped having data 14+ days before dataset end
+
+    const norm = normalizeScopeFilter(filter);
+    const emptyRes: OverallReviewResponse = {
+      hasData: false,
+      dateRange: null,
+      fullDateRange: null,
+      observedDays: 0,
+      periodMonths: 0,
+      datasetSpanDays: 0,
+      lifecycleNote: null,
+      thresholds: {
+        divisionAMinMonthly: DIVISION_A_MIN,
+        divisionBMinMonthly: DIVISION_B_MIN,
+        newStoreMaxDays: NEW_STORE_MAX_DAYS,
+        closedGapDays: CLOSED_GAP_DAYS,
+      },
+      kpis: {
+        totalSales: 0,
+        avgDailySales: 0,
+        avgMonthlySales: 0,
+        totalOrders: 0,
+        avgBillValue: 0,
+        totalStores: 0,
+        activeStores: 0,
+        newStoreCount: 0,
+        closedStoreCount: 0,
+        discountRatePct: 0,
+        voidRatePct: 0,
+        topStore: null,
+        lowestActiveStore: null,
+      },
+      dailyTrend: [],
+      divisions: [],
+      newStores: [],
+      closedStores: [],
+      leaderboard: [],
+      categories: [],
+    };
+
+    if (this.slices.size === 0) return emptyRes;
+
+    // Pass 1: Track full-dataset timeline for accurate New / Closed store lifecycle detection
+    // (never distorted when the user filters the date picker to a short period like 30 days)
+    let fullMinDate = '';
+    let fullMaxDate = '';
+    let periodMinDate = '';
+    let periodMaxDate = '';
+
+    const storeMetaMap = new Map<
+      string,
+      { storeKey: string; storeCode: string; storeName: string; region: string }
+    >();
+    const lifetimeStoreMap = new Map<
+      string,
+      {
+        firstSaleDate: string;
+        lastSaleDate: string;
+        activeDates: Set<string>;
+        revenue: number;
+      }
+    >();
+    const periodStoreMap = new Map<
+      string,
+      {
+        revenue: number;
+        quantity: number;
+        discount: number;
+        voidAmount: number;
+        orders: number;
+        activeDates: Set<string>;
+      }
+    >();
+    const dailyMap = new Map<
+      string,
+      { revenue: number; orders: number; activeStores: Set<string> }
+    >();
+    const catMap = new Map<
+      string,
+      {
+        category: string;
+        revenue: number;
+        quantity: number;
+        products: Set<string>;
+        subCategories: Map<
+          string,
+          { subCategory: string; revenue: number; quantity: number; products: Set<string> }
+        >;
+        productStats: Map<
+          string,
+          {
+            productId: string;
+            name: string;
+            category: string;
+            subCategory: string;
+            unit: string;
+            revenue: number;
+            quantity: number;
+            orders: number;
+            stores: Set<string>;
+          }
+        >;
+      }
+    >();
+
+    const periodObservedDates = new Set<string>();
+    let totalSales = 0;
+    let totalOrders = 0;
+    let totalDiscount = 0;
+    let totalVoidAmount = 0;
+
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        if (!matchesScope(st.region, st.storeKey, norm)) continue;
+        if (!storeMetaMap.has(st.storeKey)) {
+          storeMetaMap.set(st.storeKey, {
+            storeKey: st.storeKey,
+            storeCode: st.storeCode,
+            storeName: st.storeName,
+            region: st.region,
+          });
+        }
+        if (!lifetimeStoreMap.has(st.storeKey)) {
+          lifetimeStoreMap.set(st.storeKey, {
+            firstSaleDate: '',
+            lastSaleDate: '',
+            activeDates: new Set(),
+            revenue: 0,
+          });
+        }
+        if (!periodStoreMap.has(st.storeKey)) {
+          periodStoreMap.set(st.storeKey, {
+            revenue: 0,
+            quantity: 0,
+            discount: 0,
+            voidAmount: 0,
+            orders: 0,
+            activeDates: new Set(),
+          });
+        }
+      }
+
+      // True bill counts (no multi-line product double counting) + full dataset date bounds
+      for (const d of slice.dailyStoreStats.values()) {
+        if (!d.date) continue;
+        if (!fullMinDate || d.date < fullMinDate) fullMinDate = d.date;
+        if (!fullMaxDate || d.date > fullMaxDate) fullMaxDate = d.date;
+
+        if (!matchesScope(d.region, d.storeKey, norm)) continue;
+        if (d.revenue > 0 || d.orders > 0) {
+          let life = lifetimeStoreMap.get(d.storeKey);
+          if (!life) {
+            life = { firstSaleDate: '', lastSaleDate: '', activeDates: new Set(), revenue: 0 };
+            lifetimeStoreMap.set(d.storeKey, life);
+          }
+          if (!life.firstSaleDate || d.date < life.firstSaleDate) life.firstSaleDate = d.date;
+          if (!life.lastSaleDate || d.date > life.lastSaleDate) life.lastSaleDate = d.date;
+          life.activeDates.add(d.date);
+        }
+
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+        if (!periodMinDate || d.date < periodMinDate) periodMinDate = d.date;
+        if (!periodMaxDate || d.date > periodMaxDate) periodMaxDate = d.date;
+
+        if (d.orders > 0) {
+          totalOrders += d.orders;
+          const ps = periodStoreMap.get(d.storeKey);
+          if (ps) ps.orders += d.orders;
+          let dm = dailyMap.get(d.date);
+          if (!dm) {
+            dm = { revenue: 0, orders: 0, activeStores: new Set() };
+            dailyMap.set(d.date, dm);
+          }
+          dm.orders += d.orders;
+        }
+      }
+
+      // Product-level revenue/qty/discount/void respecting ignored categories & category filters
+      const dps = slice.dailyPS;
+      const dateAllowed = new Uint8Array(dps.dateDict.length);
+      for (let d = 0; d < dps.dateDict.length; d++) {
+        const dt = dps.dateDict[d];
+        if (dt && (!fullMinDate || dt < fullMinDate)) fullMinDate = dt;
+        if (dt && (!fullMaxDate || dt > fullMaxDate)) fullMaxDate = dt;
+        dateAllowed[d] = matchesDate(dt, norm.startDate, norm.endDate) ? 1 : 0;
+      }
+
+      for (let i = 0; i < dps.length; i++) {
+        const sIdx = dps.storeIdx[i];
+        const storeKey = dps.storeDict[sIdx];
+        const region = dps.regionDict[sIdx];
+        if (!matchesScope(region, storeKey, norm)) continue;
+
+        const productId = dps.productDict[dps.prodIdx[i]];
+        const pMeta = slice.products.get(productId);
+        if (!matchesProductMeta(pMeta, norm)) continue;
+
+        const dIdx = dps.dateIdx[i];
+        const dt = dIdx >= 0 ? dps.dateDict[dIdx] : '';
+        const rev = dps.revenue[i];
+        const qty = dps.qty[i];
+        const disc = dps.discount[i];
+        const voidAmt = dps.voidAmt[i];
+        const ords = dps.orders[i];
+
+        // Accumulate lifetime filtered revenue for closed store historical avg daily sales
+        if (dt) {
+          let life = lifetimeStoreMap.get(storeKey);
+          if (!life) {
+            life = { firstSaleDate: '', lastSaleDate: '', activeDates: new Set(), revenue: 0 };
+            lifetimeStoreMap.set(storeKey, life);
+          }
+          life.revenue += rev;
+          if (rev > 0) {
+            if (!life.firstSaleDate || dt < life.firstSaleDate) life.firstSaleDate = dt;
+            if (!life.lastSaleDate || dt > life.lastSaleDate) life.lastSaleDate = dt;
+            life.activeDates.add(dt);
+          }
+        }
+
+        if (dIdx >= 0 && !dateAllowed[dIdx]) continue;
+        if (dt) {
+          if (!periodMinDate || dt < periodMinDate) periodMinDate = dt;
+          if (!periodMaxDate || dt > periodMaxDate) periodMaxDate = dt;
+          if (rev > 0) periodObservedDates.add(dt);
+        }
+
+        totalSales += rev;
+        totalDiscount += disc;
+        totalVoidAmount += voidAmt;
+
+        let ps = periodStoreMap.get(storeKey);
+        if (!ps) {
+          ps = { revenue: 0, quantity: 0, discount: 0, voidAmount: 0, orders: 0, activeDates: new Set() };
+          periodStoreMap.set(storeKey, ps);
+        }
+        ps.revenue += rev;
+        ps.quantity += qty;
+        ps.discount += disc;
+        ps.voidAmount += voidAmt;
+        if (dt && rev > 0) ps.activeDates.add(dt);
+
+        if (dt) {
+          let dm = dailyMap.get(dt);
+          if (!dm) {
+            dm = { revenue: 0, orders: 0, activeStores: new Set() };
+            dailyMap.set(dt, dm);
+          }
+          dm.revenue += rev;
+          if (rev > 0) dm.activeStores.add(storeKey);
+        }
+
+        const catName = pMeta?.category || 'Uncategorized';
+        const subName = pMeta?.subCategory || 'General';
+        let cEntry = catMap.get(catName);
+        if (!cEntry) {
+          cEntry = {
+            category: catName,
+            revenue: 0,
+            quantity: 0,
+            products: new Set(),
+            subCategories: new Map(),
+            productStats: new Map(),
+          };
+          catMap.set(catName, cEntry);
+        }
+        cEntry.revenue += rev;
+        cEntry.quantity += qty;
+        cEntry.products.add(productId);
+
+        let scEntry = cEntry.subCategories.get(subName);
+        if (!scEntry) {
+          scEntry = { subCategory: subName, revenue: 0, quantity: 0, products: new Set() };
+          cEntry.subCategories.set(subName, scEntry);
+        }
+        scEntry.revenue += rev;
+        scEntry.quantity += qty;
+        scEntry.products.add(productId);
+
+        let pEntry = cEntry.productStats.get(productId);
+        if (!pEntry) {
+          pEntry = {
+            productId,
+            name: pMeta?.name || productId,
+            category: catName,
+            subCategory: subName,
+            unit: pMeta?.unit || '',
+            revenue: 0,
+            quantity: 0,
+            orders: 0,
+            stores: new Set(),
+          };
+          cEntry.productStats.set(productId, pEntry);
+        }
+        pEntry.revenue += rev;
+        pEntry.quantity += qty;
+        pEntry.orders += ords;
+        if (rev > 0) pEntry.stores.add(storeKey);
+      }
+    }
+
+    const fullMinDay = fullMinDate ? isoToEpochDay(fullMinDate) : 0;
+    const fullMaxDay = fullMaxDate ? isoToEpochDay(fullMaxDate) : 0;
+    const datasetSpanDays =
+      fullMinDate && fullMaxDate ? Math.max(1, fullMaxDay - fullMinDay + 1) : 0;
+
+    const observedDays =
+      periodObservedDates.size > 0
+        ? periodObservedDates.size
+        : periodMinDate && periodMaxDate
+          ? Math.max(1, isoToEpochDay(periodMaxDate) - isoToEpochDay(periodMinDate) + 1)
+          : 1;
+    const periodMonths = Number((observedDays / 30).toFixed(2));
+
+    const lifecycleNote =
+      datasetSpanDays > 0 && datasetSpanDays < NEW_STORE_MAX_DAYS
+        ? `Uploaded data spans ${datasetSpanDays} days (< 60 days). New stores are highlighted only if they started at least 7 days after ${fullMinDate}. Upload 2+ months of history for full new-store detection.`
+        : null;
+
+    const rawStores: OverallReviewStoreItem[] = [];
+
+    for (const [storeKey, meta] of storeMetaMap.entries()) {
+      const ps = periodStoreMap.get(storeKey) || {
+        revenue: 0,
+        quantity: 0,
+        discount: 0,
+        voidAmount: 0,
+        orders: 0,
+        activeDates: new Set<string>(),
+      };
+      const life = lifetimeStoreMap.get(storeKey) || {
+        firstSaleDate: '',
+        lastSaleDate: '',
+        activeDates: new Set<string>(),
+        revenue: 0,
+      };
+
+      const firstDay = life.firstSaleDate ? isoToEpochDay(life.firstSaleDate) : fullMinDay;
+      const lastDay = life.lastSaleDate ? isoToEpochDay(life.lastSaleDate) : fullMinDay;
+      const lifespanDays =
+        life.firstSaleDate && life.lastSaleDate ? Math.max(1, lastDay - firstDay + 1) : 0;
+      const daysSinceLastSale =
+        life.lastSaleDate && fullMaxDate ? Math.max(0, fullMaxDay - lastDay) : 0;
+      const daysFromFirstToEnd =
+        life.firstSaleDate && fullMaxDate ? Math.max(1, fullMaxDay - firstDay + 1) : 0;
+
+      const isClosed =
+        Boolean(life.lastSaleDate) &&
+        datasetSpanDays >= 21 &&
+        daysSinceLastSale >= CLOSED_GAP_DAYS;
+      const isNew =
+        !isClosed &&
+        Boolean(life.firstSaleDate) &&
+        (datasetSpanDays >= NEW_STORE_MAX_DAYS
+          ? daysFromFirstToEnd < NEW_STORE_MAX_DAYS
+          : firstDay - fullMinDay >= 7);
+
+      const status: StoreLifecycleStatus = isClosed ? 'Closed' : isNew ? 'New' : 'Active';
+
+      const activeDays = ps.activeDates.size;
+      const avgDailySales = activeDays > 0 ? ps.revenue / activeDays : 0;
+      const avgMonthlySales = avgDailySales * 30;
+
+      const lifetimeActiveDays = life.activeDates.size;
+      const lifetimeAvgDailySales =
+        lifetimeActiveDays > 0 ? life.revenue / lifetimeActiveDays : 0;
+      const lifetimeAvgMonthlySales = lifetimeAvgDailySales * 30;
+
+      const division: StoreDivision =
+        avgMonthlySales > DIVISION_A_MIN
+          ? 'A'
+          : avgMonthlySales > DIVISION_B_MIN
+            ? 'B'
+            : 'C';
+
+      const discountBase = ps.revenue + ps.discount;
+      const voidBase = ps.revenue + ps.voidAmount;
+
+      rawStores.push({
+        rank: 0,
+        storeKey: meta.storeKey,
+        storeCode: meta.storeCode,
+        storeName: meta.storeName,
+        region: meta.region,
+        division,
+        status,
+        totalSales: Number(ps.revenue.toFixed(2)),
+        avgDailySales: Number(avgDailySales.toFixed(2)),
+        avgMonthlySales: Number(avgMonthlySales.toFixed(2)),
+        orders: ps.orders,
+        avgBillValue: ps.orders > 0 ? Number((ps.revenue / ps.orders).toFixed(2)) : 0,
+        quantity: Number(ps.quantity.toFixed(3)),
+        discount: Number(ps.discount.toFixed(2)),
+        discountRatePct: discountBase > 0 ? Number(((ps.discount / discountBase) * 100).toFixed(2)) : 0,
+        voidAmount: Number(ps.voidAmount.toFixed(2)),
+        voidRatePct: voidBase > 0 ? Number(((ps.voidAmount / voidBase) * 100).toFixed(2)) : 0,
+        sharePct: totalSales > 0 ? Number(((ps.revenue / totalSales) * 100).toFixed(2)) : 0,
+        activeDays,
+        firstSaleDate: life.firstSaleDate,
+        lastSaleDate: life.lastSaleDate,
+        lifespanDays,
+        daysSinceLastSale,
+        lifetimeActiveDays,
+        lifetimeSales: Number(life.revenue.toFixed(2)),
+        lifetimeAvgDailySales: Number(lifetimeAvgDailySales.toFixed(2)),
+        lifetimeAvgMonthlySales: Number(lifetimeAvgMonthlySales.toFixed(2)),
+      });
+    }
+
+    // Complete leaderboard sorted by Avg Monthly Sales descending (tie-break: Total Sales)
+    const leaderboard = [...rawStores].sort(
+      (a, b) => b.avgMonthlySales - a.avgMonthlySales || b.totalSales - a.totalSales,
+    );
+    leaderboard.forEach((st, idx) => {
+      st.rank = idx + 1;
+    });
+
+    // Operating stores with sales in selected window drive A/B/C divisions cleanly
+    const periodSellingStores = leaderboard.filter((s) => s.totalSales > 0);
+    const totalSellingCount = periodSellingStores.length;
+
+    const buildDivision = (
+      division: StoreDivision,
+      label: string,
+      thresholdLabel: string,
+    ): OverallReviewDivisionSummary => {
+      const stores = periodSellingStores.filter((s) => s.division === division);
+      const divSales = stores.reduce((acc, s) => acc + s.totalSales, 0);
+      const divAvgMonthly =
+        stores.length > 0
+          ? stores.reduce((acc, s) => acc + s.avgMonthlySales, 0) / stores.length
+          : 0;
+      const divAvgDaily =
+        stores.length > 0
+          ? stores.reduce((acc, s) => acc + s.avgDailySales, 0) / stores.length
+          : 0;
+      return {
+        division,
+        label,
+        thresholdLabel,
+        storeCount: stores.length,
+        shareOfStoresPct:
+          totalSellingCount > 0 ? Number(((stores.length / totalSellingCount) * 100).toFixed(1)) : 0,
+        totalSales: Number(divSales.toFixed(2)),
+        shareOfSalesPct:
+          totalSales > 0 ? Number(((divSales / totalSales) * 100).toFixed(1)) : 0,
+        avgMonthlySales: Number(divAvgMonthly.toFixed(2)),
+        avgDailySales: Number(divAvgDaily.toFixed(2)),
+        stores,
+      };
+    };
+
+    const divisions: OverallReviewDivisionSummary[] = [
+      buildDivision('A', 'Division A', 'Above ₹35L / month'),
+      buildDivision('B', 'Division B', '₹20L – ₹35L / month'),
+      buildDivision('C', 'Division C', 'Up to ₹20L / month'),
+    ];
+
+    const newStores = leaderboard
+      .filter((s) => s.status === 'New')
+      .sort((a, b) => b.avgDailySales - a.avgDailySales || b.lifetimeAvgDailySales - a.lifetimeAvgDailySales);
+
+    const closedStores = leaderboard
+      .filter((s) => s.status === 'Closed')
+      .sort((a, b) => b.lifetimeAvgDailySales - a.lifetimeAvgDailySales);
+
+    const dailyTrend = Array.from(dailyMap.entries())
+      .map(([date, v]) => ({
+        date,
+        revenue: Number(v.revenue.toFixed(2)),
+        orders: v.orders,
+        activeStores: v.activeStores.size,
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    // Category → Sub-Category → Top/Bottom Products
+    const categories: OverallReviewCategoryItem[] = Array.from(catMap.values())
+      .map((c) => {
+        const catDailyAvg = c.revenue / observedDays;
+        const catMonthlyAvg = catDailyAvg * 30;
+        const subCategories = Array.from(c.subCategories.values())
+          .map((sc) => {
+            const scDailyAvg = sc.revenue / observedDays;
+            return {
+              subCategory: sc.subCategory,
+              totalSales: Number(sc.revenue.toFixed(2)),
+              dailyAvgSales: Number(scDailyAvg.toFixed(2)),
+              monthlyAvgSales: Number((scDailyAvg * 30).toFixed(2)),
+              quantity: Number(sc.quantity.toFixed(2)),
+              productCount: sc.products.size,
+              shareInCategoryPct:
+                c.revenue > 0 ? Number(((sc.revenue / c.revenue) * 100).toFixed(1)) : 0,
+              shareOverallPct:
+                totalSales > 0 ? Number(((sc.revenue / totalSales) * 100).toFixed(1)) : 0,
+            };
+          })
+          .sort((a, b) => b.totalSales - a.totalSales);
+
+        const allProds: OverallReviewProductItem[] = Array.from(c.productStats.values())
+          .filter((p) => p.revenue > 0)
+          .map((p) => {
+            const pDailyAvg = p.revenue / observedDays;
+            return {
+              productId: p.productId,
+              name: p.name,
+              category: p.category,
+              subCategory: p.subCategory,
+              unit: p.unit,
+              totalSales: Number(p.revenue.toFixed(2)),
+              dailyAvgSales: Number(pDailyAvg.toFixed(2)),
+              monthlyAvgSales: Number((pDailyAvg * 30).toFixed(2)),
+              quantity: Number(p.quantity.toFixed(2)),
+              orders: p.orders,
+              shareInCategoryPct:
+                c.revenue > 0 ? Number(((p.revenue / c.revenue) * 100).toFixed(1)) : 0,
+              storeCount: p.stores.size,
+            };
+          })
+          .sort((a, b) => b.totalSales - a.totalSales);
+
+        const topProducts = allProds.slice(0, 5);
+        const topIdSet = new Set(topProducts.map((p) => p.productId));
+        const bottomProducts =
+          allProds.length > 5
+            ? [...allProds.filter((p) => !topIdSet.has(p.productId))].reverse().slice(0, 5)
+            : allProds.length > 1
+              ? [...allProds].reverse().slice(0, Math.min(3, allProds.length))
+              : [];
+
+        return {
+          category: c.category,
+          totalSales: Number(c.revenue.toFixed(2)),
+          dailyAvgSales: Number(catDailyAvg.toFixed(2)),
+          monthlyAvgSales: Number(catMonthlyAvg.toFixed(2)),
+          quantity: Number(c.quantity.toFixed(2)),
+          productCount: c.products.size,
+          shareOverallPct:
+            totalSales > 0 ? Number(((c.revenue / totalSales) * 100).toFixed(1)) : 0,
+          subCategories,
+          topProducts,
+          bottomProducts,
+        };
+      })
+      .sort((a, b) => b.totalSales - a.totalSales);
+
+    const avgDailySales = totalSales / observedDays;
+    const avgMonthlySales = avgDailySales * 30;
+    const discountBase = totalSales + totalDiscount;
+    const voidBase = totalSales + totalVoidAmount;
+
+    return {
+      hasData: true,
+      dateRange: periodMinDate && periodMaxDate ? { min: periodMinDate, max: periodMaxDate } : null,
+      fullDateRange: fullMinDate && fullMaxDate ? { min: fullMinDate, max: fullMaxDate } : null,
+      observedDays,
+      periodMonths,
+      datasetSpanDays,
+      lifecycleNote,
+      thresholds: {
+        divisionAMinMonthly: DIVISION_A_MIN,
+        divisionBMinMonthly: DIVISION_B_MIN,
+        newStoreMaxDays: NEW_STORE_MAX_DAYS,
+        closedGapDays: CLOSED_GAP_DAYS,
+      },
+      kpis: {
+        totalSales: Number(totalSales.toFixed(2)),
+        avgDailySales: Number(avgDailySales.toFixed(2)),
+        avgMonthlySales: Number(avgMonthlySales.toFixed(2)),
+        totalOrders,
+        avgBillValue: totalOrders > 0 ? Number((totalSales / totalOrders).toFixed(2)) : 0,
+        totalStores: leaderboard.length,
+        activeStores: leaderboard.filter((s) => s.status !== 'Closed' && s.totalSales > 0).length,
+        newStoreCount: newStores.length,
+        closedStoreCount: closedStores.length,
+        discountRatePct:
+          discountBase > 0 ? Number(((totalDiscount / discountBase) * 100).toFixed(2)) : 0,
+        voidRatePct: voidBase > 0 ? Number(((totalVoidAmount / voidBase) * 100).toFixed(2)) : 0,
+        topStore: periodSellingStores[0] || null,
+        lowestActiveStore:
+          periodSellingStores.length > 1
+            ? periodSellingStores[periodSellingStores.length - 1]
+            : null,
+      },
+      dailyTrend,
+      divisions,
+      newStores,
+      closedStores,
+      leaderboard,
+      categories,
     };
   }
 }

@@ -75,6 +75,7 @@ const upload = multer({
 });
 
 const VALID_EXPORT_LISTS = new Set<string>([
+  'overall-review',
   'loaded-datasets',
   'product-catalog',
   'product-store-breakdown',
@@ -1326,6 +1327,18 @@ async function startServer() {
         topN: qNum(req.query.topN, 25, 10, 100),
         bottomN: qNum(req.query.bottomN, 15, 5, 25),
         metric,
+      }),
+    );
+  });
+
+  app.get('/api/analytics/overall-review', (req, res) => {
+    res.json(
+      analyticsStore.getOverallReview({
+        region: qMulti(req.query.region),
+        store: qMulti(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
+        includeIgnored: qBool(req.query.includeIgnored),
       }),
     );
   });

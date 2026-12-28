@@ -7,6 +7,7 @@ import {
   CalendarRange,
   Compass,
   Info,
+  LayoutDashboard,
   Map as MapIcon,
   MapPin,
   MoreVertical,
@@ -53,12 +54,14 @@ import { RecommendationModule } from './components/RecommendationModule.tsx';
 import { CoverDaysModule } from './components/CoverDaysModule.tsx';
 import { StockTransferModule } from './components/StockTransferModule.tsx';
 import { ViewOnMapModule } from './components/ViewOnMapModule.tsx';
+import { OverallReviewModule } from './components/OverallReviewModule.tsx';
 
 const SIDEBAR_MODULES: Array<{
   id: ModuleId;
   label: string;
   icon: typeof Box;
 }> = [
+  { id: 'overall-review', label: 'Overall Review', icon: LayoutDashboard },
   { id: 'product-info', label: 'Product Info & Sales', icon: Box },
   { id: 'product-contribution', label: 'Product Contribution', icon: PieChart },
   { id: 'product-concentration', label: 'Product Concentration', icon: Target },
@@ -75,6 +78,7 @@ const SIDEBAR_MODULES: Array<{
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   import: 'Import Data',
+  'overall-review': 'Overall Review',
   'product-info': 'Product Info & Sales',
   'product-sales': 'Product Info & Sales',
   'product-contribution': 'Product Contribution',
@@ -321,7 +325,7 @@ export default function App() {
 
   useEffect(() => {
     if (isViewer && activeModule === 'import') {
-      setActiveModule('product-info');
+      setActiveModule('overall-review');
     }
   }, [isViewer, activeModule]);
 
@@ -745,11 +749,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveModule(canEdit ? 'import' : 'product-info');
+                setActiveModule(canEdit ? 'import' : 'overall-review');
                 setMenuOpen(false);
               }}
               className="hidden sm:flex items-center shrink-0 cursor-pointer transition-transform duration-150 hover:scale-[1.03]"
-              aria-label={canEdit ? 'Return to Import Data' : 'Return to Product Info'}
+              aria-label={canEdit ? 'Return to Import Data' : 'Return to Overall Review'}
             >
               <PioHexLogo compact />
             </button>
@@ -1100,6 +1104,19 @@ export default function App() {
                 isLoadingSample={isLoadingSample}
               />
             )}
+
+          {activeModule === 'overall-review' && hasData && (
+            <OverallReviewModule
+              region={regions}
+              store={stores}
+              startDate={startDate}
+              endDate={endDate}
+              currencySymbol={settings.currencySymbol}
+              includeIgnored={includeIgnored}
+              theme={settings.theme}
+              onSelectProduct={handleInspectProduct}
+            />
+          )}
 
           {(activeModule === 'product-info' || activeModule === 'product-sales') &&
             hasData &&
