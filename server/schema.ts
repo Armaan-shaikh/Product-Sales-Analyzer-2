@@ -188,6 +188,10 @@ const FIELD_PATTERNS: Array<{ field: CanonicalField; patterns: RegExp[] }> = [
       /^gross\s*sale$/i,
       /^gross\s*sales$/i,
       /^grosssale$/i,
+      /^grosssales$/i,
+      /^total\s*gross\s*sales?$/i,
+      /^gross\s*sales?\s*(value|amount|amt|total|inr|rs\.?|₹)?$/i,
+      /^(?!.*(void|disc|return|avg|mean|tax\s*only|gst\s*only|%|pct|rate)).*gross\s*sales?/i,
       /^sales?\s*(value|amount|amt)?$/i,
       /^net\s*sales?$/i,
       /^revenue$/i,
@@ -424,6 +428,14 @@ const weekdayCache = new Map<string, { index: number; label: string }>();
 export function parseOrderDate(raw: unknown): string {
   if (raw == null || raw === '') return '';
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    // Handle IST-midnight Date objects serialized as 18:30:00Z of the previous UTC day
+    // so e.g. 2025-11-01 00:00:00+05:30 does not shift back to 2025-10-31.
+    const utcH = raw.getUTCHours();
+    const utcM = raw.getUTCMinutes();
+    if ((utcH === 18 && utcM === 30) || (utcH === 18 && utcM === 29)) {
+      const shifted = new Date(raw.getTime() + 6 * 3600 * 1000);
+      return shifted.toISOString().slice(0, 10);
+    }
     return raw.toISOString().slice(0, 10);
   }
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 20000 && raw < 80000) {
@@ -439,18 +451,18 @@ export function parseOrderDate(raw: unknown): string {
   if (cached !== undefined) return cached;
 
   let result = '';
-  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const iso = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (iso) {
     result = `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
   } else {
-    const dmyText = s.match(/^(\d{1,2})[-\s/]([A-Za-z]{3,9})[-\s/](\d{2,4})/);
+    const dmyText = s.match(/^(\d{1,2})[-\s/.]([A-Za-z]{3,9})[-\s/.](\d{2,4})/);
     if (dmyText) {
       const day = dmyText[1].padStart(2, '0');
       const mon = MONTH_MAP[dmyText[2].slice(0, 3).toLowerCase()];
       const yr = dmyText[3].length === 2 ? `20${dmyText[3]}` : dmyText[3];
       if (mon) result = `${yr}-${mon}-${day}`;
     } else {
-      const dmyNum = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+      const dmyNum = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
       if (dmyNum) {
         const a = Number(dmyNum[1]);
         const b = Number(dmyNum[2]);
@@ -461,7 +473,13 @@ export function parseOrderDate(raw: unknown): string {
       } else {
         const parsed = new Date(s);
         if (!Number.isNaN(parsed.getTime())) {
-          result = parsed.toISOString().slice(0, 10);
+          const utcH = parsed.getUTCHours();
+          const utcM = parsed.getUTCMinutes();
+          if ((utcH === 18 && utcM === 30) || (utcH === 18 && utcM === 29)) {
+            result = new Date(parsed.getTime() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+          } else {
+            result = parsed.toISOString().slice(0, 10);
+          }
         }
       }
     }
@@ -509,10 +527,17 @@ export function parseNumber(raw: unknown): number {
   // Fast path for clean numeric strings (99% of PIO rows)
   const direct = Number(s);
   if (Number.isFinite(direct)) return direct;
-  const cleaned = s.replace(/[₹$,\s]/g, '');
+  let cleaned = s.replace(/\u00A0/g, ' ').trim();
+  const isParenNeg = /^\(.*\)$/.test(cleaned);
+  if (isParenNeg) cleaned = cleaned.slice(1, -1).trim();
+  cleaned = cleaned
+    .replace(/^(rs\.?|inr)\s*/i, '')
+    .replace(/\/-$/, '')
+    .replace(/[₹$,\s]/g, '');
   if (!cleaned) return 0;
   const n = Number(cleaned);
-  return Number.isFinite(n) ? n : 0;
+  if (!Number.isFinite(n)) return 0;
+  return isParenNeg ? -Math.abs(n) : n;
 }
 
 const MON_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];

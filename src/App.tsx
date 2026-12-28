@@ -257,7 +257,7 @@ export default function App() {
     const def = loadInitialSettings().defaultStore;
     return def && def !== 'ALL' ? [def] : [];
   });
-  const [includeIgnored, setIncludeIgnored] = useState<boolean>(false);
+  const [includeIgnored, setIncludeIgnored] = useState<boolean>(true);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);

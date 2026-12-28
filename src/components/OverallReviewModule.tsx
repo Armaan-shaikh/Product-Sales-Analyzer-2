@@ -319,6 +319,17 @@ export function OverallReviewModule({
         />
       </div>
 
+      {data.grossSaleColumns?.some((c) => !/gross/i.test(c)) && (
+        <div className="rounded-xl p-4 perf-card-bad text-xs sm:text-sm flex flex-col gap-1">
+          <div className="font-semibold perf-text-bad">
+            Uploaded file mapped &ldquo;{data.grossSaleColumns.filter((c) => !/gross/i.test(c)).join(', ')}&rdquo; instead of a Gross Sale column
+          </div>
+          <div className="text-[#5E5C56]">
+            Delete and re-upload your Excel/CSV file so the updated importer maps the exact Gross Sale column and preserves every rupee.
+          </div>
+        </div>
+      )}
+
       {/* 1. Headline KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
         <div className="rounded-xl p-5 perf-card-good flex flex-col justify-between">
@@ -326,11 +337,30 @@ export function OverallReviewModule({
           <div className="text-2xl sm:text-3xl font-mono font-bold tabular-nums perf-text-good mt-2">
             {formatCurrency(kpis.totalSales, currencySymbol)}
           </div>
-          <div className="text-xs text-[#5E5C56] mt-2">
-            {formatNumber(kpis.totalOrders)} bills · Avg bill{' '}
-            <span className="font-mono tabular-nums text-[#1C1C1A]">
-              {formatCurrencyExact(kpis.avgBillValue, currencySymbol)}
-            </span>
+          <div className="text-[11px] font-mono tabular-nums text-[#5E5C56] mt-0.5">
+            Exact: {formatCurrencyExact(kpis.totalSales, currencySymbol)}
+          </div>
+          <div className="text-xs text-[#5E5C56] mt-2 space-y-0.5">
+            <div>
+              {formatNumber(kpis.totalOrders)} bills · Avg bill{' '}
+              <span className="font-mono tabular-nums text-[#1C1C1A]">
+                {formatCurrencyExact(kpis.avgBillValue, currencySymbol)}
+              </span>
+            </div>
+            {data.grossSaleColumns && data.grossSaleColumns.length > 0 && (
+              <div className="text-[11px] truncate" title={data.grossSaleColumns.join(', ')}>
+                Source col: <span className="font-mono text-[#1C1C1A]">{data.grossSaleColumns.join(', ')}</span>
+              </div>
+            )}
+            {data.ignoredCategoriesSales > 0 && (
+              <div
+                className="text-[11px] truncate"
+                title={data.ignoredCategoriesList.join(', ')}
+              >
+                Includes {formatCurrency(data.ignoredCategoriesSales, currencySymbol)} from{' '}
+                {data.ignoredCategoriesList.join(', ')}
+              </div>
+            )}
           </div>
         </div>
 

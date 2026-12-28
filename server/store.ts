@@ -4824,6 +4824,9 @@ class AnalyticsStore {
       periodMonths: 0,
       datasetSpanDays: 0,
       includesAllCategories: true,
+      grossSaleColumns: [],
+      ignoredCategoriesSales: 0,
+      ignoredCategoriesList: [],
       lifecycleNote: null,
       thresholds: {
         divisionAMinMonthly: GRADE_A_MIN,
@@ -4933,12 +4936,17 @@ class AnalyticsStore {
     >();
 
     const periodObservedDates = new Set<string>();
+    const grossSaleColSet = new Set<string>();
+    const ignoredCategoriesSet = new Set<string>();
+    let ignoredCategoriesSales = 0;
     let totalSales = 0;
     let totalOrders = 0;
     let totalDiscount = 0;
     let totalVoidAmount = 0;
 
     for (const slice of this.slices.values()) {
+      const mappedGrossCol = slice.summary.schemaValidation?.columnMapping?.grossSale;
+      if (mappedGrossCol) grossSaleColSet.add(mappedGrossCol);
       for (const st of slice.stores.values()) {
         if (!matchesScope(st.region, st.storeKey, norm)) continue;
         if (!storeMetaMap.has(st.storeKey)) {
@@ -5054,7 +5062,11 @@ class AnalyticsStore {
           life.activeDates.add(dt);
         }
 
-        if (dIdx >= 0 && !dateAllowed[dIdx]) continue;
+        if (dIdx < 0) {
+          if (norm.hasDateFilter) continue;
+        } else if (!dateAllowed[dIdx]) {
+          continue;
+        }
         if (dt) {
           if (!periodMinDate || dt < periodMinDate) periodMinDate = dt;
           if (!periodMaxDate || dt > periodMaxDate) periodMaxDate = dt;
@@ -5099,6 +5111,10 @@ class AnalyticsStore {
         }
 
         const catName = pMeta?.category || 'Uncategorized';
+        if (isDefaultIgnoredCategory(catName)) {
+          ignoredCategoriesSales += rev;
+          ignoredCategoriesSet.add(catName);
+        }
         const subName = pMeta?.subCategory || 'General';
         let cEntry = catMap.get(catName);
         if (!cEntry) {
@@ -5519,6 +5535,9 @@ class AnalyticsStore {
       periodMonths,
       datasetSpanDays,
       includesAllCategories: true,
+      grossSaleColumns: Array.from(grossSaleColSet),
+      ignoredCategoriesSales: Number(ignoredCategoriesSales.toFixed(2)),
+      ignoredCategoriesList: Array.from(ignoredCategoriesSet).sort(),
       lifecycleNote,
       thresholds: {
         divisionAMinMonthly: GRADE_A_MIN,

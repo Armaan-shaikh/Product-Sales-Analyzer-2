@@ -1323,6 +1323,9 @@ export interface OverallReviewResponse {
   periodMonths: number;
   datasetSpanDays: number;
   includesAllCategories: boolean;
+  grossSaleColumns: string[];
+  ignoredCategoriesSales: number;
+  ignoredCategoriesList: string[];
   lifecycleNote: string | null;
   thresholds: {
     divisionAMinMonthly: number;
