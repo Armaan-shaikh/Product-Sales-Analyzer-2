@@ -283,16 +283,19 @@ export function matchHeaders(
   const columnMapping: Record<string, string> = {};
   const usedIndices = new Set<number>();
 
-  for (let i = 0; i < normalizedHeaders.length; i++) {
-    const header = normalizedHeaders[i];
-    if (!header) continue;
-
-    for (const entry of FIELD_PATTERNS) {
-      if (headerIndex[entry.field] !== undefined) continue;
-      if (entry.patterns.some((re) => re.test(header))) {
-        headerIndex[entry.field] = i;
-        columnMapping[entry.field] = header;
-        usedIndices.add(i);
+  // Match by field pattern priority first so exact columns (e.g. "Gross Sale")
+  // always win over broader fallback aliases (e.g. "Net Sale" or "Amount")
+  // even when the fallback column appears earlier in the sheet.
+  for (const entry of FIELD_PATTERNS) {
+    if (headerIndex[entry.field] !== undefined) continue;
+    for (const pattern of entry.patterns) {
+      const idx = normalizedHeaders.findIndex(
+        (header, colIdx) => Boolean(header) && !usedIndices.has(colIdx) && pattern.test(header),
+      );
+      if (idx >= 0) {
+        headerIndex[entry.field] = idx;
+        columnMapping[entry.field] = normalizedHeaders[idx];
+        usedIndices.add(idx);
         break;
       }
     }

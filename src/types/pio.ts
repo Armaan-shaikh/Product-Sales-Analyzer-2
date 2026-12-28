@@ -1218,6 +1218,10 @@ export interface OverallReviewStoreItem {
   region: string;
   division: StoreDivision;
   status: StoreLifecycleStatus;
+  isMature: boolean;
+  isExtraordinaryNew: boolean;
+  daysOfHistory: number;
+  monthsOfHistory: number;
   totalSales: number;
   avgDailySales: number;
   avgMonthlySales: number;
@@ -1245,6 +1249,8 @@ export interface OverallReviewDivisionSummary {
   label: string;
   thresholdLabel: string;
   storeCount: number;
+  matureCount: number;
+  newCount: number;
   shareOfStoresPct: number;
   totalSales: number;
   shareOfSalesPct: number;
@@ -1299,6 +1305,16 @@ export interface OverallReviewDailyPoint {
   activeStores: number;
 }
 
+export interface OverallReviewMonthlyPoint {
+  month: string;
+  label: string;
+  revenue: number;
+  orders: number;
+  activeStores: number;
+  activeDays: number;
+  avgDailyRevenue: number;
+}
+
 export interface OverallReviewResponse {
   hasData: boolean;
   dateRange: { min: string; max: string } | null;
@@ -1306,12 +1322,15 @@ export interface OverallReviewResponse {
   observedDays: number;
   periodMonths: number;
   datasetSpanDays: number;
+  includesAllCategories: boolean;
   lifecycleNote: string | null;
   thresholds: {
     divisionAMinMonthly: number;
     divisionBMinMonthly: number;
+    matureStoreMinDays: number;
     newStoreMaxDays: number;
     closedGapDays: number;
+    extraordinaryNewStoreMinDaily: number;
   };
   kpis: {
     totalSales: number;
@@ -1321,6 +1340,7 @@ export interface OverallReviewResponse {
     avgBillValue: number;
     totalStores: number;
     activeStores: number;
+    matureStoreCount: number;
     newStoreCount: number;
     closedStoreCount: number;
     discountRatePct: number;
@@ -1329,6 +1349,7 @@ export interface OverallReviewResponse {
     lowestActiveStore: OverallReviewStoreItem | null;
   };
   dailyTrend: OverallReviewDailyPoint[];
+  monthlyTrend: OverallReviewMonthlyPoint[];
   divisions: OverallReviewDivisionSummary[];
   newStores: OverallReviewStoreItem[];
   closedStores: OverallReviewStoreItem[];

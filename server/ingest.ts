@@ -8,7 +8,6 @@ import type { DataIssueSample, IngestJob, UploadedFileSummary } from '../src/typ
 import {
   type CanonicalField,
   getWeekdayInfo,
-  isClosedStoreName,
   isRefVoidOrderId,
   matchHeaders,
   parseNumber,
@@ -220,10 +219,6 @@ export class SliceBuilder {
   }
 
   addRow(row: RawPioRow, rowNumber: number) {
-    if (isClosedStoreName(row.storeName)) {
-      return;
-    }
-
     this.rowCount += 1;
 
     const region = row.region || 'Unspecified Region';

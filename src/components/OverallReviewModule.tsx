@@ -84,7 +84,6 @@ export function OverallReviewModule({
   startDate,
   endDate,
   currencySymbol,
-  includeIgnored = false,
   theme,
   onSelectProduct,
 }: OverallReviewModuleProps) {
@@ -93,13 +92,14 @@ export function OverallReviewModule({
   const [error, setError] = useState<string | null>(null);
 
   const [activeDivision, setActiveDivision] = useState<StoreDivision>('A');
+  const [trendMode, setTrendMode] = useState<'monthly' | 'daily'>('monthly');
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
   const [selectedProdCat, setSelectedProdCat] = useState<string>('ALL');
 
   const [leaderFilter, setLeaderFilter] = useState<LeaderboardFilter>('ALL');
   const [leaderSearch, setLeaderSearch] = useState('');
-  const [sortKey, setSortKey] = useState<LeaderboardSortKey>('avgMonthlySales');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [sortKey, setSortKey] = useState<LeaderboardSortKey>('rank');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const regionKey = multiCacheKey(toMultiList(region));
   const storeKey = multiCacheKey(toMultiList(store));
@@ -124,13 +124,17 @@ export function OverallReviewModule({
     const qs = buildScopeQuery(region, store, {
       startDate,
       endDate,
-      includeIgnored,
+      includeIgnored: true,
     });
     apiJson<OverallReviewResponse>(`/api/analytics/overall-review${qs}`)
       .then((res) => {
         if (cancelled) return;
         setData(res);
-        // Auto-pick first non-empty division when A has 0 stores
+        // Default to Month-wise when multiple months are present, else Day-wise
+        if ((res.monthlyTrend?.length || 0) < 2) {
+          setTrendMode('daily');
+        }
+        // Auto-pick first non-empty grade when Grade A has 0 stores
         const firstPopulated = res.divisions.find((d) => d.storeCount > 0)?.division;
         if (firstPopulated) {
           setActiveDivision((prev) => {
@@ -159,8 +163,9 @@ export function OverallReviewModule({
     return () => {
       cancelled = true;
     };
+    // Overall Review always computes complete Gross Sales across all categories
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regionKey, storeKey, startDate, endDate, includeIgnored]);
+  }, [regionKey, storeKey, startDate, endDate]);
 
   const handleSort = (key: LeaderboardSortKey) => {
     if (sortKey === key) {
@@ -288,6 +293,8 @@ export function OverallReviewModule({
             <span>{formatNumber(data.observedDays)} active days</span>
             <span aria-hidden="true">·</span>
             <span>{formatNumber(kpis.totalStores)} stores in scope</span>
+            <span aria-hidden="true">·</span>
+            <span>Complete Gross Sales (all categories)</span>
             {data.fullDateRange && (
               <>
                 <span aria-hidden="true">·</span>
@@ -308,7 +315,7 @@ export function OverallReviewModule({
           endDate={endDate}
           label="Download Board Report"
           size="md"
-          extraParams={{ includeIgnored }}
+          extraParams={{ includeIgnored: true }}
         />
       </div>
 
@@ -356,18 +363,22 @@ export function OverallReviewModule({
         </div>
 
         <div className="rounded-xl p-5 perf-card-good flex flex-col justify-between">
-          <div className="text-xs font-medium text-[#5E5C56]">Top Performing Store</div>
+          <div className="text-xs font-medium text-[#5E5C56]">Top Performing Store (Total Sales)</div>
           <div className="text-lg sm:text-xl font-bold text-[#1C1C1A] mt-2 truncate" title={kpis.topStore?.storeName}>
             {kpis.topStore ? kpis.topStore.storeName : '—'}
           </div>
           {kpis.topStore ? (
             <div className="text-xs text-[#5E5C56] mt-2 space-y-0.5">
-              <div>
-                {kpis.topStore.region} · Division {kpis.topStore.division}
+              <div className="text-base font-mono tabular-nums font-bold perf-text-good">
+                {formatCurrency(kpis.topStore.totalSales, currencySymbol)}
               </div>
-              <div className="font-mono tabular-nums font-semibold perf-text-good">
-                {formatCurrency(kpis.topStore.avgMonthlySales, currencySymbol)}/mo ·{' '}
-                {formatCurrency(kpis.topStore.avgDailySales, currencySymbol)}/day
+              <div>
+                {kpis.topStore.region} · Grade {kpis.topStore.division} ·{' '}
+                {kpis.topStore.monthsOfHistory.toFixed(1)} mo
+              </div>
+              <div className="font-mono tabular-nums text-[#5E5C56]">
+                {formatCurrency(kpis.topStore.avgDailySales, currencySymbol)}/day ·{' '}
+                {formatCurrency(kpis.topStore.avgMonthlySales, currencySymbol)}/mo
               </div>
             </div>
           ) : (
@@ -379,11 +390,15 @@ export function OverallReviewModule({
       {/* Quiet lifecycle summary row */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#5E5C56] px-1">
         <span>
-          Active selling: <strong className="font-mono tabular-nums perf-text-good">{formatNumber(kpis.activeStores)}</strong>
+          Established (6+ mo): <strong className="font-mono tabular-nums perf-text-good">{formatNumber(kpis.matureStoreCount)}</strong>
         </span>
         <span aria-hidden="true">·</span>
         <span>
-          New stores (&lt; 2 months): <strong className="font-mono tabular-nums perf-text-avg">{formatNumber(kpis.newStoreCount)}</strong>
+          Active selling: <strong className="font-mono tabular-nums text-[#1C1C1A]">{formatNumber(kpis.activeStores)}</strong>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>
+          New stores (&lt; 2 mo): <strong className="font-mono tabular-nums perf-text-avg">{formatNumber(kpis.newStoreCount)}</strong>
         </span>
         <span aria-hidden="true">·</span>
         <span>
@@ -394,77 +409,149 @@ export function OverallReviewModule({
         )}
       </div>
 
-      {/* 2. Daily Sales Trend Chart */}
-      {data.dailyTrend.length > 1 && (
+      {/* 2. Sales Trajectory Chart (Month-wise / Day-wise toggle) */}
+      {(data.dailyTrend.length > 1 || (data.monthlyTrend && data.monthlyTrend.length > 0)) && (
         <section className="bg-white border border-[#DDD9CE] rounded-xl p-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <h3 className="text-base font-semibold text-[#1C1C1A]">Daily Sales Trajectory</h3>
+              <h3 className="text-base font-semibold text-[#1C1C1A]">
+                {trendMode === 'monthly' ? 'Month-wise Sales Trajectory' : 'Day-wise Sales Trajectory'}
+              </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                Total revenue generated each day across the selected scope.
+                {trendMode === 'monthly'
+                  ? 'Total gross sales generated each month across the selected scope.'
+                  : 'Total gross sales generated each day across the selected scope.'}
               </p>
             </div>
-            <div className="text-xs text-[#5E5C56] font-mono tabular-nums">
-              {data.dailyTrend.length} days plotted
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setTrendMode('monthly')}
+                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    trendMode === 'monthly'
+                      ? 'bg-[#1C1C1A] text-white'
+                      : 'text-[#5E5C56] hover:text-[#1C1C1A]'
+                  }`}
+                >
+                  Month-wise
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrendMode('daily')}
+                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    trendMode === 'daily'
+                      ? 'bg-[#1C1C1A] text-white'
+                      : 'text-[#5E5C56] hover:text-[#1C1C1A]'
+                  }`}
+                >
+                  Day-wise
+                </button>
+              </div>
+              <span className="text-xs text-[#5E5C56] font-mono tabular-nums hidden sm:inline">
+                {trendMode === 'monthly'
+                  ? `${data.monthlyTrend.length} months`
+                  : `${data.dailyTrend.length} days`}
+              </span>
             </div>
           </div>
 
           <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.dailyTrend} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-                <defs>
-                  <linearGradient id="overallRevGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={tierHex('good', isDark)} stopOpacity={0.28} />
-                    <stop offset="95%" stopColor={tierHex('good', isDark)} stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
-                <XAxis
-                  dataKey="date"
-                  tickFormatter={(d) => formatShortDate(String(d))}
-                  tick={{ fontSize: 11, fill: chartTextColor }}
-                  stroke={chartAxisColor}
-                  minTickGap={28}
-                />
-                <YAxis
-                  tickFormatter={(v) => formatCurrency(Number(v), currencySymbol)}
-                  tick={{ fontSize: 11, fill: chartTextColor }}
-                  stroke={chartAxisColor}
-                  width={78}
-                />
-                <Tooltip
-                  labelFormatter={(label) => formatShortDate(String(label))}
-                  formatter={(val: unknown, name: unknown) => {
-                    if (name === 'revenue') {
-                      return [formatCurrencyExact(Number(val), currencySymbol), 'Sales'];
-                    }
-                    return [formatNumber(Number(val)), String(name)];
-                  }}
-                  contentStyle={tooltipStyle}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="revenue"
-                  stroke={tierHex('good', isDark)}
-                  strokeWidth={2}
-                  fill="url(#overallRevGrad)"
-                  activeDot={{ r: 4 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            {trendMode === 'monthly' ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.monthlyTrend} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11, fill: chartTextColor }}
+                    stroke={chartAxisColor}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => formatCurrency(Number(v), currencySymbol)}
+                    tick={{ fontSize: 11, fill: chartTextColor }}
+                    stroke={chartAxisColor}
+                    width={78}
+                  />
+                  <Tooltip
+                    formatter={(val: unknown, _name: unknown, item: { payload?: { avgDailyRevenue?: number; orders?: number; activeStores?: number } }) => [
+                      `${formatCurrencyExact(Number(val), currencySymbol)} (${formatCurrency(item?.payload?.avgDailyRevenue ?? 0, currencySymbol)}/day · ${formatNumber(item?.payload?.orders ?? 0)} bills · ${formatNumber(item?.payload?.activeStores ?? 0)} stores)`,
+                      'Total Sales',
+                    ]}
+                    contentStyle={tooltipStyle}
+                  />
+                  <Bar dataKey="revenue" radius={[6, 6, 0, 0]} maxBarSize={52}>
+                    {data.monthlyTrend.map((m, idx) => {
+                      const revs = data.monthlyTrend.map((x) => x.revenue);
+                      const maxR = Math.max(1, ...revs);
+                      const ratio = m.revenue / maxR;
+                      const tier: PerfTier = ratio >= 0.8 ? 'good' : ratio >= 0.6 ? 'avg' : 'bad';
+                      void idx;
+                      return <Cell key={m.month} fill={tierHex(tier, isDark)} />;
+                    })}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data.dailyTrend} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+                  <defs>
+                    <linearGradient id="overallRevGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={tierHex('good', isDark)} stopOpacity={0.28} />
+                      <stop offset="95%" stopColor={tierHex('good', isDark)} stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                  <XAxis
+                    dataKey="date"
+                    tickFormatter={(d) => formatShortDate(String(d))}
+                    tick={{ fontSize: 11, fill: chartTextColor }}
+                    stroke={chartAxisColor}
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => formatCurrency(Number(v), currencySymbol)}
+                    tick={{ fontSize: 11, fill: chartTextColor }}
+                    stroke={chartAxisColor}
+                    width={78}
+                  />
+                  <Tooltip
+                    labelFormatter={(label) => formatShortDate(String(label))}
+                    formatter={(val: unknown, name: unknown) => {
+                      if (name === 'revenue') {
+                        return [formatCurrencyExact(Number(val), currencySymbol), 'Total Sales'];
+                      }
+                      return [formatNumber(Number(val)), String(name)];
+                    }}
+                    contentStyle={tooltipStyle}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="revenue"
+                    stroke={tierHex('good', isDark)}
+                    strokeWidth={2}
+                    fill="url(#overallRevGrad)"
+                    activeDot={{ r: 4 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </section>
       )}
 
-      {/* 3. Store Divisions A / B / C (Avg Monthly Sales) */}
+      {/* 3. Store Grades A / B / C (6+ month stores ranked first) */}
       <section className="bg-white border border-[#DDD9CE] rounded-xl p-5 space-y-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h3 className="text-base font-semibold text-[#1C1C1A]">
-              Store Divisions (A, B, C) by Avg Monthly Sales
+              Store Grades (Grade A, Grade B, Grade C)
             </h3>
             <p className="text-xs text-[#5E5C56] mt-0.5">
-              A: Above ₹35L / month · B: Above ₹20L to ₹35L / month · C: ₹20L or below / month
+              Grade A: Above ₹35L/mo · Grade B: ₹20L–₹35L/mo · Grade C: Up to ₹20L/mo · Stores with 6+ months of data are ranked first. New stores enter Grade A only if extraordinary (≥{' '}
+              <span className="font-mono tabular-nums">
+                {formatCurrency(data.thresholds.extraordinaryNewStoreMinDaily, currencySymbol)}/day
+              </span>
+              , 10+ active days); otherwise Grade B.
             </p>
           </div>
         </div>
@@ -549,7 +636,7 @@ export function OverallReviewModule({
                 <Tooltip
                   formatter={(val: unknown, _name: unknown, item: { payload?: { storeCount?: number; shareOfSalesPct?: number } }) => [
                     `${formatCurrencyExact(Number(val), currencySymbol)} (${item?.payload?.storeCount ?? 0} stores · ${item?.payload?.shareOfSalesPct ?? 0}%)`,
-                    'Division Sales',
+                    'Grade Sales',
                   ]}
                   contentStyle={tooltipStyle}
                 />
@@ -566,7 +653,7 @@ export function OverallReviewModule({
           </div>
         </div>
 
-        {/* Selected Division Store Table */}
+        {/* Selected Grade Store Table (Total Sales FIRST) */}
         <div className="pt-3 border-t border-[#EFECE5] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
@@ -586,7 +673,7 @@ export function OverallReviewModule({
               ))}
             </div>
             <span className="text-xs text-[#5E5C56]">
-              {activeDivObj?.thresholdLabel} · Ranked by avg monthly sales
+              {activeDivObj?.thresholdLabel} · 6+ mo stores first, ranked by total sales
             </span>
           </div>
 
@@ -598,9 +685,10 @@ export function OverallReviewModule({
                     <th className="py-2.5 px-3">Rank</th>
                     <th className="py-2.5 px-3">Store</th>
                     <th className="py-2.5 px-3">Region</th>
-                    <th className="py-2.5 px-3 text-right">Avg Monthly</th>
-                    <th className="py-2.5 px-3 text-right">Avg Daily</th>
+                    <th className="py-2.5 px-3 text-right">Tenure</th>
                     <th className="py-2.5 px-3 text-right">Total Sales</th>
+                    <th className="py-2.5 px-3 text-right">Avg Daily</th>
+                    <th className="py-2.5 px-3 text-right">Avg Monthly</th>
                     <th className="py-2.5 px-3 text-right">Bills</th>
                     <th className="py-2.5 px-3 text-right">Active Days</th>
                   </tr>
@@ -615,21 +703,36 @@ export function OverallReviewModule({
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-[#1C1C1A]">{s.storeName}</div>
-                          {s.status !== 'Active' && (
-                            <div className={`text-[11px] font-medium ${PERF_CLASSES[statusTier(s.status)].text}`}>
-                              {s.status === 'New' ? 'New store (< 2 mo)' : 'Closed / stopped'}
+                          {s.status === 'New' && (
+                            <div className={`text-[11px] font-medium ${s.isExtraordinaryNew ? 'perf-text-good' : 'perf-text-avg'}`}>
+                              {s.isExtraordinaryNew ? 'New · Extraordinary → Grade A' : 'New (< 2 mo) → Grade B'}
+                            </div>
+                          )}
+                          {s.status === 'Closed' && (
+                            <div className="text-[11px] font-medium perf-text-bad">
+                              Closed / stopped
+                            </div>
+                          )}
+                          {s.status === 'Active' && !s.isMature && (
+                            <div className="text-[11px] font-medium text-[#5E5C56]">
+                              2–6 mo history
                             </div>
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-[#5E5C56]">{s.region}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56] whitespace-nowrap">
+                          {s.daysOfHistory >= 60
+                            ? `${s.monthsOfHistory.toFixed(1)} mo`
+                            : `${formatNumber(s.daysOfHistory)} d`}
+                        </td>
                         <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${tc.text}`}>
-                          {formatCurrency(s.avgMonthlySales, currencySymbol)}
+                          {formatCurrency(s.totalSales, currencySymbol)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
                           {formatCurrency(s.avgDailySales, currencySymbol)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
-                          {formatCurrency(s.totalSales, currencySymbol)}
+                          {formatCurrency(s.avgMonthlySales, currencySymbol)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
                           {formatNumber(s.orders)}
@@ -644,7 +747,7 @@ export function OverallReviewModule({
               </table>
             ) : (
               <div className="py-8 text-center text-xs text-[#5E5C56]">
-                No stores fall in {activeDivObj?.label || 'this division'} for the selected filters.
+                No stores fall in {activeDivObj?.label || 'this grade'} for the selected filters.
               </div>
             )}
           </div>
@@ -661,7 +764,8 @@ export function OverallReviewModule({
                 New Stores ({data.newStores.length})
               </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                Stores with less than 2 months ({data.thresholds.newStoreMaxDays} days) of history
+                &lt; 2 months ({data.thresholds.newStoreMaxDays} days) · Extraordinary (≥{' '}
+                {formatCurrency(data.thresholds.extraordinaryNewStoreMinDaily, currencySymbol)}/day) → Grade A, else Grade B
               </p>
             </div>
           </div>
@@ -676,18 +780,26 @@ export function OverallReviewModule({
                 <thead className="sticky top-0 z-10 bg-[#FAF9F5] border-b border-[#DDD9CE]">
                   <tr className="text-xs font-medium text-[#5E5C56]">
                     <th className="py-2.5 px-4">Store</th>
+                    <th className="py-2.5 px-3 text-center">Grade</th>
                     <th className="py-2.5 px-3">Started</th>
                     <th className="py-2.5 px-3 text-right">Days</th>
+                    <th className="py-2.5 px-3 text-right">Total Sales</th>
                     <th className="py-2.5 px-3 text-right">Avg Daily</th>
-                    <th className="py-2.5 px-4 text-right">Monthly Run-Rate</th>
+                    <th className="py-2.5 px-4 text-right">Avg Monthly</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
                   {data.newStores.map((s) => (
-                    <tr key={s.storeKey} className="perf-row-avg">
+                    <tr key={s.storeKey} className={s.isExtraordinaryNew ? 'perf-row-good' : 'perf-row-avg'}>
                       <td className="py-2.5 px-4">
                         <div className="font-semibold text-[#1C1C1A]">{s.storeName}</div>
-                        <div className="text-xs text-[#5E5C56]">{s.region}</div>
+                        <div className="text-xs text-[#5E5C56]">
+                          {s.region}
+                          {s.isExtraordinaryNew ? ' · Extraordinary' : ''}
+                        </div>
+                      </td>
+                      <td className={`py-2.5 px-3 text-center font-mono font-bold whitespace-nowrap ${s.isExtraordinaryNew ? 'perf-text-good' : 'perf-text-avg'}`}>
+                        Grade {s.division}
                       </td>
                       <td className="py-2.5 px-3 font-mono tabular-nums text-[#5E5C56] whitespace-nowrap">
                         {formatShortDate(s.firstSaleDate)}
@@ -695,10 +807,13 @@ export function OverallReviewModule({
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
                         {formatNumber(s.lifetimeActiveDays)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold perf-text-avg">
+                      <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold ${s.isExtraordinaryNew ? 'perf-text-good' : 'perf-text-avg'}`}>
+                        {formatCurrency(s.totalSales > 0 ? s.totalSales : s.lifetimeSales, currencySymbol)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
                         {formatCurrency(s.avgDailySales > 0 ? s.avgDailySales : s.lifetimeAvgDailySales, currencySymbol)}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#1C1C1A]">
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#5E5C56]">
                         {formatCurrency(s.avgMonthlySales > 0 ? s.avgMonthlySales : s.lifetimeAvgMonthlySales, currencySymbol)}
                       </td>
                     </tr>
@@ -717,7 +832,7 @@ export function OverallReviewModule({
                 Closed / Stopped Stores ({data.closedStores.length})
               </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                Stopped having data {data.thresholds.closedGapDays}+ days before the latest date · Showing prior avg daily sales
+                Stopped having data {data.thresholds.closedGapDays}+ days before the latest date · Showing total sales &amp; prior daily average
               </p>
             </div>
           </div>
@@ -734,8 +849,9 @@ export function OverallReviewModule({
                     <th className="py-2.5 px-4">Store</th>
                     <th className="py-2.5 px-3">Last Active</th>
                     <th className="py-2.5 px-3 text-right">Inactive</th>
+                    <th className="py-2.5 px-3 text-right">Total Before Stop</th>
                     <th className="py-2.5 px-3 text-right">Prior Avg Daily</th>
-                    <th className="py-2.5 px-4 text-right">Total Before Stop</th>
+                    <th className="py-2.5 px-4 text-right">Prior Avg Monthly</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
@@ -752,10 +868,13 @@ export function OverallReviewModule({
                         {formatNumber(s.daysSinceLastSale)}d
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-[#1C1C1A]">
+                        {formatCurrency(s.lifetimeSales, currencySymbol)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A]">
                         {formatCurrency(s.lifetimeAvgDailySales, currencySymbol)}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#5E5C56]">
-                        {formatCurrency(s.lifetimeSales, currencySymbol)}
+                        {formatCurrency(s.lifetimeAvgMonthlySales, currencySymbol)}
                       </td>
                     </tr>
                   ))}
@@ -1033,7 +1152,7 @@ export function OverallReviewModule({
                 Complete Store Leaderboard ({filteredLeaderboard.length})
               </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                All stores ranked with division, lifecycle status, sales averages, bills, and active timeline.
+                6+ month stores ranked first by total sales, followed by 2–6 month, new (&lt; 2 mo), and closed stores.
               </p>
             </div>
             <div className="relative w-full sm:w-64">
@@ -1052,9 +1171,9 @@ export function OverallReviewModule({
             {(
               [
                 { id: 'ALL', label: `All (${data.leaderboard.length})` },
-                { id: 'A', label: `Div A (${data.divisions[0]?.storeCount || 0})` },
-                { id: 'B', label: `Div B (${data.divisions[1]?.storeCount || 0})` },
-                { id: 'C', label: `Div C (${data.divisions[2]?.storeCount || 0})` },
+                { id: 'A', label: `Grade A (${data.divisions[0]?.storeCount || 0})` },
+                { id: 'B', label: `Grade B (${data.divisions[1]?.storeCount || 0})` },
+                { id: 'C', label: `Grade C (${data.divisions[2]?.storeCount || 0})` },
                 { id: 'NEW', label: `New (${data.newStores.length})` },
                 { id: 'CLOSED', label: `Closed (${data.closedStores.length})` },
               ] as const
@@ -1082,11 +1201,12 @@ export function OverallReviewModule({
                 <SortTh label="Rank" sortKey="rank" activeKey={sortKey} onSort={handleSort} />
                 <th className="py-2.5 px-3">Store</th>
                 <th className="py-2.5 px-3">Region</th>
-                <th className="py-2.5 px-3 text-center">Div</th>
+                <th className="py-2.5 px-3 text-center">Grade</th>
                 <th className="py-2.5 px-3">Status</th>
-                <SortTh label="Avg Monthly" sortKey="avgMonthlySales" activeKey={sortKey} onSort={handleSort} align="right" />
-                <SortTh label="Avg Daily" sortKey="avgDailySales" activeKey={sortKey} onSort={handleSort} align="right" />
+                <th className="py-2.5 px-3 text-right">Tenure</th>
                 <SortTh label="Total Sales" sortKey="totalSales" activeKey={sortKey} onSort={handleSort} align="right" />
+                <SortTh label="Avg Daily" sortKey="avgDailySales" activeKey={sortKey} onSort={handleSort} align="right" />
+                <SortTh label="Avg Monthly" sortKey="avgMonthlySales" activeKey={sortKey} onSort={handleSort} align="right" />
                 <SortTh label="Bills" sortKey="orders" activeKey={sortKey} onSort={handleSort} align="right" />
                 <SortTh label="Avg Bill" sortKey="avgBillValue" activeKey={sortKey} onSort={handleSort} align="right" />
                 <SortTh label="Days" sortKey="activeDays" activeKey={sortKey} onSort={handleSort} align="right" />
@@ -1097,14 +1217,14 @@ export function OverallReviewModule({
             <tbody className="divide-y divide-[#EFECE5]">
               {filteredLeaderboard.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="py-8 text-center text-xs text-[#5E5C56]">
+                  <td colSpan={14} className="py-8 text-center text-xs text-[#5E5C56]">
                     No stores match this filter.
                   </td>
                 </tr>
               ) : (
                 filteredLeaderboard.map((s) => {
                   const divCls = PERF_CLASSES[divisionTier(s.division)];
-                  const stCls = PERF_CLASSES[statusTier(s.status)];
+                  const stCls = PERF_CLASSES[s.isExtraordinaryNew ? 'good' : statusTier(s.status)];
                   return (
                     <tr
                       key={s.storeKey}
@@ -1122,19 +1242,23 @@ export function OverallReviewModule({
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-[#5E5C56] whitespace-nowrap">{s.region}</td>
-                      <td className={`py-2.5 px-3 text-center font-mono font-bold ${divCls.text}`}>
-                        {s.totalSales > 0 ? s.division : '—'}
+                      <td className={`py-2.5 px-3 text-center font-mono font-bold whitespace-nowrap ${divCls.text}`}>
+                        {s.totalSales > 0 ? `Grade ${s.division}` : '—'}
                       </td>
                       <td className={`py-2.5 px-3 text-xs font-semibold whitespace-nowrap ${stCls.text}`}>
-                        {s.status}
-                        {s.status === 'Closed' && s.daysSinceLastSale > 0
-                          ? ` (${s.daysSinceLastSale}d)`
-                          : ''}
+                        {s.isExtraordinaryNew
+                          ? 'New ★'
+                          : s.status === 'Closed' && s.daysSinceLastSale > 0
+                            ? `Closed (${s.daysSinceLastSale}d)`
+                            : s.status}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56] whitespace-nowrap">
+                        {s.daysOfHistory >= 60
+                          ? `${s.monthsOfHistory.toFixed(1)} mo`
+                          : `${formatNumber(s.daysOfHistory)} d`}
                       </td>
                       <td className={`py-2.5 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap ${divCls.text}`}>
-                        {s.status === 'Closed' && s.totalSales <= 0
-                          ? `${formatCurrency(s.lifetimeAvgMonthlySales, currencySymbol)}*`
-                          : formatCurrency(s.avgMonthlySales, currencySymbol)}
+                        {formatCurrency(s.totalSales, currencySymbol)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A] whitespace-nowrap">
                         {s.status === 'Closed' && s.totalSales <= 0
@@ -1142,7 +1266,9 @@ export function OverallReviewModule({
                           : formatCurrency(s.avgDailySales, currencySymbol)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1C1C1A] whitespace-nowrap">
-                        {formatCurrency(s.totalSales, currencySymbol)}
+                        {s.status === 'Closed' && s.totalSales <= 0
+                          ? `${formatCurrency(s.lifetimeAvgMonthlySales, currencySymbol)}*`
+                          : formatCurrency(s.avgMonthlySales, currencySymbol)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#5E5C56]">
                         {formatNumber(s.orders)}

@@ -11,6 +11,7 @@ import type {
   ForecastTrendLabel,
   OverallReviewCategoryItem,
   OverallReviewDivisionSummary,
+  OverallReviewMonthlyPoint,
   OverallReviewProductItem,
   OverallReviewResponse,
   OverallReviewStoreItem,
@@ -32,7 +33,7 @@ import type {
   UploadedFileSummary,
   WorkspaceOverview,
 } from '../src/types/pio.ts';
-import { getWeekdayInfo } from './schema.ts';
+import { getWeekdayInfo, isClosedStoreName } from './schema.ts';
 import { persistenceDb } from './persistenceDb.ts';
 import {
   isDefaultIgnoredCategory,
@@ -4805,12 +4806,16 @@ class AnalyticsStore {
   }
 
   getOverallReview(filter: ScopeFilter = {}): OverallReviewResponse {
-    const DIVISION_A_MIN = 3_500_000; // > ₹35L avg monthly sales
-    const DIVISION_B_MIN = 2_000_000; // > ₹20L avg monthly sales
-    const NEW_STORE_MAX_DAYS = 60;    // < 2 months of data
-    const CLOSED_GAP_DAYS = 14;       // stopped having data 14+ days before dataset end
+    const GRADE_A_MIN = 3_500_000;     // > ₹35L avg monthly sales
+    const GRADE_B_MIN = 2_000_000;     // > ₹20L avg monthly sales
+    const MATURE_STORE_MIN_DAYS = 180; // >= 6 months of data ranked first
+    const NEW_STORE_MAX_DAYS = 60;     // < 2 months of data
+    const CLOSED_GAP_DAYS = 14;        // stopped having data 14+ days before dataset end
+    const EXTRAORDINARY_MIN_ACTIVE_DAYS = 10;
 
-    const norm = normalizeScopeFilter(filter);
+    // Overall Review always uses the complete Gross Sales column (all categories included)
+    // so Total Sales matches the uploaded file total without silent exclusions.
+    const norm = normalizeScopeFilter({ ...filter, includeIgnored: true });
     const emptyRes: OverallReviewResponse = {
       hasData: false,
       dateRange: null,
@@ -4818,12 +4823,15 @@ class AnalyticsStore {
       observedDays: 0,
       periodMonths: 0,
       datasetSpanDays: 0,
+      includesAllCategories: true,
       lifecycleNote: null,
       thresholds: {
-        divisionAMinMonthly: DIVISION_A_MIN,
-        divisionBMinMonthly: DIVISION_B_MIN,
+        divisionAMinMonthly: GRADE_A_MIN,
+        divisionBMinMonthly: GRADE_B_MIN,
+        matureStoreMinDays: MATURE_STORE_MIN_DAYS,
         newStoreMaxDays: NEW_STORE_MAX_DAYS,
         closedGapDays: CLOSED_GAP_DAYS,
+        extraordinaryNewStoreMinDaily: Math.round(GRADE_A_MIN / 30),
       },
       kpis: {
         totalSales: 0,
@@ -4833,6 +4841,7 @@ class AnalyticsStore {
         avgBillValue: 0,
         totalStores: 0,
         activeStores: 0,
+        matureStoreCount: 0,
         newStoreCount: 0,
         closedStoreCount: 0,
         discountRatePct: 0,
@@ -4841,6 +4850,7 @@ class AnalyticsStore {
         lowestActiveStore: null,
       },
       dailyTrend: [],
+      monthlyTrend: [],
       divisions: [],
       newStores: [],
       closedStores: [],
@@ -4850,7 +4860,7 @@ class AnalyticsStore {
 
     if (this.slices.size === 0) return emptyRes;
 
-    // Pass 1: Track full-dataset timeline for accurate New / Closed store lifecycle detection
+    // Pass 1: Track full-dataset timeline for accurate New / Mature / Closed lifecycle detection
     // (never distorted when the user filters the date picker to a short period like 30 days)
     let fullMinDate = '';
     let fullMaxDate = '';
@@ -4884,6 +4894,15 @@ class AnalyticsStore {
     const dailyMap = new Map<
       string,
       { revenue: number; orders: number; activeStores: Set<string> }
+    >();
+    const monthlyMap = new Map<
+      string,
+      {
+        revenue: number;
+        orders: number;
+        activeStores: Set<string>;
+        activeDates: Set<string>;
+      }
     >();
     const catMap = new Map<
       string,
@@ -4957,7 +4976,7 @@ class AnalyticsStore {
         if (!fullMaxDate || d.date > fullMaxDate) fullMaxDate = d.date;
 
         if (!matchesScope(d.region, d.storeKey, norm)) continue;
-        if (d.revenue > 0 || d.orders > 0) {
+        if (d.revenue !== 0 || d.orders > 0) {
           let life = lifetimeStoreMap.get(d.storeKey);
           if (!life) {
             life = { firstSaleDate: '', lastSaleDate: '', activeDates: new Set(), revenue: 0 };
@@ -4965,7 +4984,7 @@ class AnalyticsStore {
           }
           if (!life.firstSaleDate || d.date < life.firstSaleDate) life.firstSaleDate = d.date;
           if (!life.lastSaleDate || d.date > life.lastSaleDate) life.lastSaleDate = d.date;
-          life.activeDates.add(d.date);
+          if (d.revenue > 0 || d.orders > 0) life.activeDates.add(d.date);
         }
 
         if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
@@ -4982,10 +5001,18 @@ class AnalyticsStore {
             dailyMap.set(d.date, dm);
           }
           dm.orders += d.orders;
+
+          const monthKey = d.date.slice(0, 7);
+          let mm = monthlyMap.get(monthKey);
+          if (!mm) {
+            mm = { revenue: 0, orders: 0, activeStores: new Set(), activeDates: new Set() };
+            monthlyMap.set(monthKey, mm);
+          }
+          mm.orders += d.orders;
         }
       }
 
-      // Product-level revenue/qty/discount/void respecting ignored categories & category filters
+      // Complete Gross Sales across ALL categories (including Non-chargeable, Gift hamper, Bags & luggage's)
       const dps = slice.dailyPS;
       const dateAllowed = new Uint8Array(dps.dateDict.length);
       for (let d = 0; d < dps.dateDict.length; d++) {
@@ -5003,7 +5030,8 @@ class AnalyticsStore {
 
         const productId = dps.productDict[dps.prodIdx[i]];
         const pMeta = slice.products.get(productId);
-        if (!matchesProductMeta(pMeta, norm)) continue;
+        // Only apply explicit subCategory/division/category filters if provided (never default-ignore)
+        if (norm.hasCategoryFilter && !matchesProductMeta(pMeta, norm)) continue;
 
         const dIdx = dps.dateIdx[i];
         const dt = dIdx >= 0 ? dps.dateDict[dIdx] : '';
@@ -5013,19 +5041,17 @@ class AnalyticsStore {
         const voidAmt = dps.voidAmt[i];
         const ords = dps.orders[i];
 
-        // Accumulate lifetime filtered revenue for closed store historical avg daily sales
-        if (dt) {
-          let life = lifetimeStoreMap.get(storeKey);
-          if (!life) {
-            life = { firstSaleDate: '', lastSaleDate: '', activeDates: new Set(), revenue: 0 };
-            lifetimeStoreMap.set(storeKey, life);
-          }
-          life.revenue += rev;
-          if (rev > 0) {
-            if (!life.firstSaleDate || dt < life.firstSaleDate) life.firstSaleDate = dt;
-            if (!life.lastSaleDate || dt > life.lastSaleDate) life.lastSaleDate = dt;
-            life.activeDates.add(dt);
-          }
+        // Accumulate lifetime complete Gross Sales for store history & closed-store averages
+        let life = lifetimeStoreMap.get(storeKey);
+        if (!life) {
+          life = { firstSaleDate: '', lastSaleDate: '', activeDates: new Set(), revenue: 0 };
+          lifetimeStoreMap.set(storeKey, life);
+        }
+        life.revenue += rev;
+        if (dt && rev > 0) {
+          if (!life.firstSaleDate || dt < life.firstSaleDate) life.firstSaleDate = dt;
+          if (!life.lastSaleDate || dt > life.lastSaleDate) life.lastSaleDate = dt;
+          life.activeDates.add(dt);
         }
 
         if (dIdx >= 0 && !dateAllowed[dIdx]) continue;
@@ -5058,6 +5084,18 @@ class AnalyticsStore {
           }
           dm.revenue += rev;
           if (rev > 0) dm.activeStores.add(storeKey);
+
+          const monthKey = dt.slice(0, 7);
+          let mm = monthlyMap.get(monthKey);
+          if (!mm) {
+            mm = { revenue: 0, orders: 0, activeStores: new Set(), activeDates: new Set() };
+            monthlyMap.set(monthKey, mm);
+          }
+          mm.revenue += rev;
+          if (rev > 0) {
+            mm.activeStores.add(storeKey);
+            mm.activeDates.add(dt);
+          }
         }
 
         const catName = pMeta?.category || 'Uncategorized';
@@ -5124,10 +5162,14 @@ class AnalyticsStore {
 
     const lifecycleNote =
       datasetSpanDays > 0 && datasetSpanDays < NEW_STORE_MAX_DAYS
-        ? `Uploaded data spans ${datasetSpanDays} days (< 60 days). New stores are highlighted only if they started at least 7 days after ${fullMinDate}. Upload 2+ months of history for full new-store detection.`
-        : null;
+        ? `Uploaded data spans ${datasetSpanDays} days (< 60 days). New stores are highlighted only if they started at least 7 days after ${fullMinDate}. Upload 6+ months of history for full tenure ranking.`
+        : datasetSpanDays >= NEW_STORE_MAX_DAYS && datasetSpanDays < MATURE_STORE_MIN_DAYS
+          ? `Uploaded data spans ${datasetSpanDays} days (< 6 months). Stores open from the first month are treated as established for ranking.`
+          : null;
 
+    // Pass 2a: Build raw store rows and detect lifecycle & 6+ month maturity
     const rawStores: OverallReviewStoreItem[] = [];
+    const matureGradeADailyRates: number[] = [];
 
     for (const [storeKey, meta] of storeMetaMap.entries()) {
       const ps = periodStoreMap.get(storeKey) || {
@@ -5154,16 +5196,25 @@ class AnalyticsStore {
       const daysFromFirstToEnd =
         life.firstSaleDate && fullMaxDate ? Math.max(1, fullMaxDay - firstDay + 1) : 0;
 
+      const closedByName = isClosedStoreName(meta.storeName);
       const isClosed =
-        Boolean(life.lastSaleDate) &&
-        datasetSpanDays >= 21 &&
-        daysSinceLastSale >= CLOSED_GAP_DAYS;
+        closedByName ||
+        (Boolean(life.lastSaleDate) &&
+          datasetSpanDays >= 21 &&
+          daysSinceLastSale >= CLOSED_GAP_DAYS);
       const isNew =
         !isClosed &&
         Boolean(life.firstSaleDate) &&
         (datasetSpanDays >= NEW_STORE_MAX_DAYS
           ? daysFromFirstToEnd < NEW_STORE_MAX_DAYS
           : firstDay - fullMinDay >= 7);
+      const isMature =
+        !isClosed &&
+        !isNew &&
+        Boolean(life.firstSaleDate) &&
+        (datasetSpanDays >= MATURE_STORE_MIN_DAYS
+          ? daysFromFirstToEnd >= MATURE_STORE_MIN_DAYS
+          : firstDay - fullMinDay < 30);
 
       const status: StoreLifecycleStatus = isClosed ? 'Closed' : isNew ? 'New' : 'Active';
 
@@ -5177,11 +5228,15 @@ class AnalyticsStore {
       const lifetimeAvgMonthlySales = lifetimeAvgDailySales * 30;
 
       const division: StoreDivision =
-        avgMonthlySales > DIVISION_A_MIN
+        avgMonthlySales > GRADE_A_MIN
           ? 'A'
-          : avgMonthlySales > DIVISION_B_MIN
+          : avgMonthlySales > GRADE_B_MIN
             ? 'B'
             : 'C';
+
+      if (isMature && avgMonthlySales > GRADE_A_MIN && ps.revenue > 0) {
+        matureGradeADailyRates.push(avgDailySales);
+      }
 
       const discountBase = ps.revenue + ps.discount;
       const voidBase = ps.revenue + ps.voidAmount;
@@ -5194,6 +5249,10 @@ class AnalyticsStore {
         region: meta.region,
         division,
         status,
+        isMature,
+        isExtraordinaryNew: false,
+        daysOfHistory: daysFromFirstToEnd,
+        monthsOfHistory: Number((daysFromFirstToEnd / 30).toFixed(1)),
         totalSales: Number(ps.revenue.toFixed(2)),
         avgDailySales: Number(avgDailySales.toFixed(2)),
         avgMonthlySales: Number(avgMonthlySales.toFixed(2)),
@@ -5217,24 +5276,92 @@ class AnalyticsStore {
       });
     }
 
-    // Complete leaderboard sorted by Avg Monthly Sales descending (tie-break: Total Sales)
-    const leaderboard = [...rawStores].sort(
-      (a, b) => b.avgMonthlySales - a.avgMonthlySales || b.totalSales - a.totalSales,
-    );
+    // Pass 2b: Apply New Store extraordinary-performance grading rule
+    // - Do NOT put New Stores into top ranking Grade A directly.
+    // - Benchmark against mature (6+ month) Grade A median daily run-rate (or ₹35L/30 floor).
+    // - If a new store performs extraordinarily for the days it has run (>= 10 active days,
+    //   above ₹35L/mo run-rate, and matching/exceeding the benchmark), place it in Grade A.
+    // - Otherwise, place New Stores in Grade B.
+    const sortedMatureRates = [...matureGradeADailyRates].sort((a, b) => a - b);
+    const matureGradeAMedianDaily =
+      sortedMatureRates.length > 0
+        ? sortedMatureRates.length % 2 === 1
+          ? sortedMatureRates[Math.floor(sortedMatureRates.length / 2)]
+          : (sortedMatureRates[sortedMatureRates.length / 2 - 1] +
+              sortedMatureRates[sortedMatureRates.length / 2]) /
+            2
+        : 0;
+    const baseGradeADaily = GRADE_A_MIN / 30;
+    const extraordinaryNewStoreMinDaily =
+      matureGradeAMedianDaily > 0
+        ? Math.max(baseGradeADaily, matureGradeAMedianDaily * 0.85)
+        : baseGradeADaily * 1.15;
+
+    for (const s of rawStores) {
+      if (s.status === 'New') {
+        const effActiveDays = s.activeDays > 0 ? s.activeDays : s.lifetimeActiveDays;
+        const effAvgDaily = s.activeDays > 0 ? s.avgDailySales : s.lifetimeAvgDailySales;
+        const effAvgMonthly = s.activeDays > 0 ? s.avgMonthlySales : s.lifetimeAvgMonthlySales;
+        const isExtraordinary =
+          effActiveDays >= EXTRAORDINARY_MIN_ACTIVE_DAYS &&
+          effAvgMonthly > GRADE_A_MIN &&
+          effAvgDaily >= extraordinaryNewStoreMinDaily;
+        s.isExtraordinaryNew = isExtraordinary;
+        s.division = isExtraordinary ? 'A' : 'B';
+      }
+    }
+
+    // Rank order:
+    //  0: Mature stores (6+ months, active) -> sorted by TOTAL SALES descending
+    //  1: Developing stores (2–6 months, active) -> sorted by TOTAL SALES descending
+    //  2: New stores (< 2 months) -> Extraordinary Grade A first, then Grade B, by avg daily & total sales
+    //  3: Closed stores -> sorted by TOTAL SALES desc, then lifetime avg daily
+    const rankBucket = (s: OverallReviewStoreItem): number => {
+      if (s.status === 'Closed') return 3;
+      if (s.status === 'New') return 2;
+      return s.isMature ? 0 : 1;
+    };
+
+    const leaderboard = [...rawStores].sort((a, b) => {
+      const ba = rankBucket(a);
+      const bb = rankBucket(b);
+      if (ba !== bb) return ba - bb;
+      if (ba === 2) {
+        if (a.isExtraordinaryNew !== b.isExtraordinaryNew) {
+          return a.isExtraordinaryNew ? -1 : 1;
+        }
+        return b.avgDailySales - a.avgDailySales || b.totalSales - a.totalSales;
+      }
+      if (ba === 3) {
+        return b.totalSales - a.totalSales || b.lifetimeAvgDailySales - a.lifetimeAvgDailySales;
+      }
+      return b.totalSales - a.totalSales || b.avgMonthlySales - a.avgMonthlySales;
+    });
     leaderboard.forEach((st, idx) => {
       st.rank = idx + 1;
     });
 
-    // Operating stores with sales in selected window drive A/B/C divisions cleanly
+    // Period selling stores sorted purely by TOTAL SALES for Top Performing Store KPI
     const periodSellingStores = leaderboard.filter((s) => s.totalSales > 0);
+    const sellingByTotalSales = [...periodSellingStores].sort(
+      (a, b) => b.totalSales - a.totalSales || b.avgDailySales - a.avgDailySales,
+    );
     const totalSellingCount = periodSellingStores.length;
 
-    const buildDivision = (
+    const buildGrade = (
       division: StoreDivision,
       label: string,
       thresholdLabel: string,
     ): OverallReviewDivisionSummary => {
-      const stores = periodSellingStores.filter((s) => s.division === division);
+      // Mature 6+ month stores ALWAYS appear first inside each Grade, ranked by Total Sales
+      const stores = periodSellingStores
+        .filter((s) => s.division === division)
+        .sort((a, b) => {
+          const ba = rankBucket(a);
+          const bb = rankBucket(b);
+          if (ba !== bb) return ba - bb;
+          return b.totalSales - a.totalSales || b.avgDailySales - a.avgDailySales;
+        });
       const divSales = stores.reduce((acc, s) => acc + s.totalSales, 0);
       const divAvgMonthly =
         stores.length > 0
@@ -5249,6 +5376,8 @@ class AnalyticsStore {
         label,
         thresholdLabel,
         storeCount: stores.length,
+        matureCount: stores.filter((s) => s.isMature).length,
+        newCount: stores.filter((s) => s.status === 'New').length,
         shareOfStoresPct:
           totalSellingCount > 0 ? Number(((stores.length / totalSellingCount) * 100).toFixed(1)) : 0,
         totalSales: Number(divSales.toFixed(2)),
@@ -5261,18 +5390,23 @@ class AnalyticsStore {
     };
 
     const divisions: OverallReviewDivisionSummary[] = [
-      buildDivision('A', 'Division A', 'Above ₹35L / month'),
-      buildDivision('B', 'Division B', '₹20L – ₹35L / month'),
-      buildDivision('C', 'Division C', 'Up to ₹20L / month'),
+      buildGrade('A', 'Grade A', 'Above ₹35L/mo (6+ mo ranked first)'),
+      buildGrade('B', 'Grade B', '₹20L–₹35L/mo & ramping new stores'),
+      buildGrade('C', 'Grade C', 'Up to ₹20L/mo (established stores)'),
     ];
 
     const newStores = leaderboard
       .filter((s) => s.status === 'New')
-      .sort((a, b) => b.avgDailySales - a.avgDailySales || b.lifetimeAvgDailySales - a.lifetimeAvgDailySales);
+      .sort(
+        (a, b) =>
+          (b.isExtraordinaryNew ? 1 : 0) - (a.isExtraordinaryNew ? 1 : 0) ||
+          b.totalSales - a.totalSales ||
+          b.avgDailySales - a.avgDailySales,
+      );
 
     const closedStores = leaderboard
       .filter((s) => s.status === 'Closed')
-      .sort((a, b) => b.lifetimeAvgDailySales - a.lifetimeAvgDailySales);
+      .sort((a, b) => b.lifetimeSales - a.lifetimeSales || b.lifetimeAvgDailySales - a.lifetimeAvgDailySales);
 
     const dailyTrend = Array.from(dailyMap.entries())
       .map(([date, v]) => ({
@@ -5282,6 +5416,25 @@ class AnalyticsStore {
         activeStores: v.activeStores.size,
       }))
       .sort((a, b) => a.date.localeCompare(b.date));
+
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthlyTrend: OverallReviewMonthlyPoint[] = Array.from(monthlyMap.entries())
+      .map(([month, v]) => {
+        const parts = month.split('-');
+        const yr = parts[0] || '';
+        const moIdx = Math.max(0, Math.min(11, Number(parts[1] || '1') - 1));
+        const activeDays = v.activeDates.size || 1;
+        return {
+          month,
+          label: `${MONTH_NAMES[moIdx]} ${yr}`,
+          revenue: Number(v.revenue.toFixed(2)),
+          orders: v.orders,
+          activeStores: v.activeStores.size,
+          activeDays: v.activeDates.size,
+          avgDailyRevenue: Number((v.revenue / activeDays).toFixed(2)),
+        };
+      })
+      .sort((a, b) => a.month.localeCompare(b.month));
 
     // Category → Sub-Category → Top/Bottom Products
     const categories: OverallReviewCategoryItem[] = Array.from(catMap.values())
@@ -5365,12 +5518,15 @@ class AnalyticsStore {
       observedDays,
       periodMonths,
       datasetSpanDays,
+      includesAllCategories: true,
       lifecycleNote,
       thresholds: {
-        divisionAMinMonthly: DIVISION_A_MIN,
-        divisionBMinMonthly: DIVISION_B_MIN,
+        divisionAMinMonthly: GRADE_A_MIN,
+        divisionBMinMonthly: GRADE_B_MIN,
+        matureStoreMinDays: MATURE_STORE_MIN_DAYS,
         newStoreMaxDays: NEW_STORE_MAX_DAYS,
         closedGapDays: CLOSED_GAP_DAYS,
+        extraordinaryNewStoreMinDaily: Number(extraordinaryNewStoreMinDaily.toFixed(2)),
       },
       kpis: {
         totalSales: Number(totalSales.toFixed(2)),
@@ -5380,18 +5536,20 @@ class AnalyticsStore {
         avgBillValue: totalOrders > 0 ? Number((totalSales / totalOrders).toFixed(2)) : 0,
         totalStores: leaderboard.length,
         activeStores: leaderboard.filter((s) => s.status !== 'Closed' && s.totalSales > 0).length,
+        matureStoreCount: leaderboard.filter((s) => s.isMature && s.totalSales > 0).length,
         newStoreCount: newStores.length,
         closedStoreCount: closedStores.length,
         discountRatePct:
           discountBase > 0 ? Number(((totalDiscount / discountBase) * 100).toFixed(2)) : 0,
         voidRatePct: voidBase > 0 ? Number(((totalVoidAmount / voidBase) * 100).toFixed(2)) : 0,
-        topStore: periodSellingStores[0] || null,
+        topStore: sellingByTotalSales[0] || null,
         lowestActiveStore:
-          periodSellingStores.length > 1
-            ? periodSellingStores[periodSellingStores.length - 1]
+          sellingByTotalSales.length > 1
+            ? sellingByTotalSales[sellingByTotalSales.length - 1]
             : null,
       },
       dailyTrend,
+      monthlyTrend,
       divisions,
       newStores,
       closedStores,
